@@ -324,6 +324,7 @@ void Blend2dRenderer::LoadImageJob::Run() {
 int Blend2dRenderer::LoadImageJob::Finish(lua_State *L) {
   ZoneScopedN("FinishLoadImage");
   auto *image = lua::New<Image>(L, std::move(image_));
+  lua::AccountNativeAllocation(L, image->NativeBytes());
   lua_pushnumber(L, image->image.width());
   lua_pushnumber(L, image->image.height());
   return 3;
@@ -377,6 +378,7 @@ int Blend2dRenderer::L_MakeCanvas(lua_State *L) {
   auto *canvas = lua::New<Canvas>(L);
   canvas->Init(std::move(image), renderer->font_mgr_,
       BLMatrix2D::make_identity(), renderer->thread_count_);
+  lua::AccountNativeAllocation(L, size_t(width) * height * 4);
   return 1;
 }
 

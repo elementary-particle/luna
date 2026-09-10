@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <optional>
+#include <stdexcept>
 
 #include <blend2d/core/pattern.h>
 
@@ -147,7 +148,8 @@ Paint ResolvePaint(const Paint *paint) {
 }
 
 bool PaintCanReplaceEmptyLayer(const Paint &paint) {
-  return CompOpIsIdentityOnEmpty(paint.comp_op) && NearlyEqual(paint.alpha, 1.0);
+  return CompOpIsIdentityOnEmpty(paint.comp_op) &&
+      NearlyEqual(paint.alpha, 1.0);
 }
 
 BLPath MakeRectPath(double x, double y, double w, double h) {
@@ -169,8 +171,8 @@ BLPath BuildDevicePath(const StackEntry &entry, const BLPath &user_path) {
   return path;
 }
 
-BLPath BuildRenderablePath(const StackEntry &entry, const BLPath &user_path,
-    const Paint &paint) {
+BLPath BuildRenderablePath(
+    const StackEntry &entry, const BLPath &user_path, const Paint &paint) {
   BLPath path_to_draw(user_path);
   if (std::holds_alternative<Paint::StrokeStyle>(paint.style)) {
     BLPath stroked;
@@ -230,9 +232,8 @@ BLBoxI DirtyBoundsForPath(const StackEntry &entry, const BLPath &device_path) {
   return IntersectBoxes(ExpandBoundingBox(bounds_d), entry.clip_box);
 }
 
-std::optional<RasterMask> RasterizePathToMask(
-    const StackEntry &entry, const BLPath &device_path, BLFillRule fill_rule,
-    uint32_t thread_count) {
+std::optional<RasterMask> RasterizePathToMask(const StackEntry &entry,
+    const BLPath &device_path, BLFillRule fill_rule, uint32_t thread_count) {
   BLBoxI bounds = DirtyBoundsForPath(entry, device_path);
   if (IsEmptyBox(bounds)) {
     return std::nullopt;
@@ -299,8 +300,9 @@ void SetEmptyClip(StackEntry *entry) {
 
 void SetRectClip(StackEntry *entry, BLBoxI clip_box) {
   entry->clip_box = clip_box;
-  entry->clip_origin =
-      IsEmptyBox(clip_box) ? BLPointI(0, 0) : BLPointI(clip_box.x0, clip_box.y0);
+  entry->clip_origin = IsEmptyBox(clip_box)
+      ? BLPointI(0, 0)
+      : BLPointI(clip_box.x0, clip_box.y0);
   ResetClipMask(entry);
 }
 
@@ -328,14 +330,15 @@ BLImage CreateClearedImage(int width, int height, uint32_t thread_count) {
   return image;
 }
 
-bool CanAdoptLayerIntoParent(const StackEntry &parent, const StackEntry &layer) {
+bool CanAdoptLayerIntoParent(
+    const StackEntry &parent, const StackEntry &layer) {
   if (parent.kind != StackEntry::Kind::kLayer ||
       !parent.dirty_region.IsEmpty()) {
     return false;
   }
   const Paint paint =
       ResolvePaint(layer.layer_paint ? &*layer.layer_paint : nullptr);
-  return PaintCanReplaceEmptyLayer(paint);
+  return !paint.pixel_filter && PaintCanReplaceEmptyLayer(paint);
 }
 
 void MarkCurrentDirty(Canvas *canvas, const BLBoxI &dirty_box) {
@@ -416,24 +419,81 @@ void DrawDirect(Canvas *canvas, const Paint &paint, const ResolvedStyle &style,
   MarkCurrentDirty(canvas, dirty_box);
 }
 
+void FilterPixels(
+    BLImage &image, const filters::ColorKernel &kernel, double alpha = 1) {
+  BLImageData data;
+  if (image.make_mutable(&data) != BL_SUCCESS)
+    throw std::runtime_error("pixel filter: pixel access failed");
+  for (int y = 0; y < image.height(); ++y) {
+    auto *row = reinterpret_cast<uint32_t *>(
+        static_cast<uint8_t *>(data.pixel_data) + y * data.stride);
+    for (int x = 0; x < image.width(); ++x) {
+      uint32_t p = row[x];
+      if (alpha != 1) {
+        auto c = filters::Unpack(p);
+        for (auto &v : c)
+          v *= float(alpha);
+        p = filters::Pack(c);
+      }
+      row[x] = kernel(p);
+    }
+  }
+}
+
+ResolvedStyle FilterStyle(
+    Canvas *canvas, const Paint &paint, const BLPath &path) {
+  if (auto *solid = std::get_if<BLRgba32>(&paint.shader)) {
+    BLRgba32 c = *solid;
+    const float a = float(c.a()) / 255 * float(paint.alpha);
+    auto result = filters::Straight(filters::Unpack(
+        filters::Color(filters::Pack({float(c.r()) / 255 * a,
+                           float(c.g()) / 255 * a, float(c.b()) / 255 * a, a}),
+            paint.pixel_filter->filter)));
+    return BLRgba32(uint32_t(std::lround(result[0] * 255)),
+        uint32_t(std::lround(result[1] * 255)),
+        uint32_t(std::lround(result[2] * 255)),
+        uint32_t(std::lround(result[3] * 255)));
+  }
+  const auto bounds = DirtyBoundsForPath(Current(canvas), path);
+  if (IsEmptyBox(bounds))
+    return BLRgba32(0);
+  BLImage image = CreateClearedImage(
+      bounds.x1 - bounds.x0, bounds.y1 - bounds.y0, canvas->thread_count_);
+  BLContext context(image);
+  context.set_global_alpha(paint.alpha);
+  context.set_pattern_quality(
+      paint.shader.image_sampling == ImageSamplingMode::kNearest
+          ? BL_PATTERN_QUALITY_NEAREST
+          : BL_PATTERN_QUALITY_BILINEAR);
+  auto source = ResolveLocalStyle(
+      paint.shader, Current(canvas).transform, BLPointI(bounds.x0, bounds.y0));
+  VisitResolvedStyle(
+      source, [&](auto const &value) { context.fill_all(value); });
+  context.end();
+  FilterPixels(image, *paint.pixel_filter);
+  return BLPattern(image, BL_EXTEND_MODE_PAD,
+      BLMatrix2D::make_translation(bounds.x0 - Current(canvas).layer_origin.x,
+          bounds.y0 - Current(canvas).layer_origin.y));
+}
+
 void DrawRenderablePath(Canvas *canvas, const BLPath &user_path,
     BLFillRule fill_rule, Paint const *paint_) {
-  const Paint paint = ResolvePaint(paint_);
+  Paint paint = ResolvePaint(paint_);
   BLPath device_path = BuildRenderablePath(Current(canvas), user_path, paint);
+  const ResolvedStyle style = paint.pixel_filter
+      ? FilterStyle(canvas, paint, device_path)
+      : ResolveLocalStyle(paint.shader, Current(canvas).transform,
+            Current(canvas).layer_origin);
+  if (paint.pixel_filter)
+    paint.alpha = 1;
   if (Current(canvas).clip_mask.is_empty()) {
-    const ResolvedStyle style = ResolveLocalStyle(
-        paint.shader, Current(canvas).transform, Current(canvas).layer_origin);
     DrawDirect(canvas, paint, style, device_path, fill_rule);
     return;
   }
-
-  const ResolvedStyle style = ResolveLocalStyle(
-      paint.shader, Current(canvas).transform, Current(canvas).layer_origin);
   auto mask = RasterizePathToMask(
       Current(canvas), device_path, fill_rule, canvas->thread_count_);
-  if (mask.has_value()) {
+  if (mask.has_value())
     DrawMasked(canvas, paint, style, *mask);
-  }
 }
 
 bool ClipWithPath(
@@ -454,6 +514,10 @@ bool ClipWithPath(
 } // namespace
 
 void Paint::SetShader(Shader const &shader_) { shader = shader_; }
+
+void Paint::SetPixelFilter(const PixelFilter &filter) {
+  pixel_filter = std::make_shared<filters::ColorKernel>(filter);
+}
 
 void Paint::SetAlpha(double alpha_) { alpha = alpha_; }
 
@@ -477,9 +541,8 @@ void Font::SetStyle(int weight_, int width_, int slant_) {
   slant = static_cast<uint32_t>(slant_);
 }
 
-void Canvas::Init(
-    BLImage image, BLFontManager font_manager, BLMatrix2D initial_transform,
-    uint32_t thread_count) {
+void Canvas::Init(BLImage image, BLFontManager font_manager,
+    BLMatrix2D initial_transform, uint32_t thread_count) {
   DetachContext(this);
   font_mgr = std::move(font_manager);
   thread_count_ = thread_count;
@@ -566,7 +629,7 @@ void Canvas::SaveLayer(Paint const *paint) {
   layer.layer_origin = BLPointI(local_clip.x0, local_clip.y0);
   layer.image = CreateClearedImage(std::max(1, local_clip.x1 - local_clip.x0),
       std::max(1, local_clip.y1 - local_clip.y0), thread_count_);
-  if (!parent.clip_mask.is_empty()) {
+  if (!layer_paint.pixel_filter && !parent.clip_mask.is_empty()) {
     layer.clip_mask = parent.clip_mask;
     layer.clip_mask_origin = parent.clip_mask_origin;
   }
@@ -588,6 +651,14 @@ void Canvas::Restore() {
     Current(this).dirty_region = std::move(top.dirty_region);
     ReattachContext(this);
     return;
+  }
+
+  if (top.layer_paint && top.layer_paint->pixel_filter &&
+      !top.image.is_empty()) {
+    FilterPixels(
+        top.image, *top.layer_paint->pixel_filter, top.layer_paint->alpha);
+    top.layer_paint->alpha = 1;
+    top.dirty_region.UnionRect(Current(this).clip_box);
   }
 
   if (top.image.is_empty() || top.dirty_region.IsEmpty()) {
@@ -613,7 +684,17 @@ void Canvas::Restore() {
     const BLRectI src_area(dirty_rect.x0 - top.layer_origin.x,
         dirty_rect.y0 - top.layer_origin.y, dirty_rect.x1 - dirty_rect.x0,
         dirty_rect.y1 - dirty_rect.y0);
-    ctx.blit_image(dst_origin, top.image, src_area);
+    if (paint.pixel_filter && !Current(this).clip_mask.is_empty()) {
+      BLPattern source(top.image, BL_EXTEND_MODE_PAD,
+          BLMatrix2D::make_translation(
+              top.layer_origin.x - Current(this).layer_origin.x,
+              top.layer_origin.y - Current(this).layer_origin.y));
+      BLRectI mask_area(dirty_rect.x0 - Current(this).clip_mask_origin.x,
+          dirty_rect.y0 - Current(this).clip_mask_origin.y,
+          dirty_rect.x1 - dirty_rect.x0, dirty_rect.y1 - dirty_rect.y0);
+      ctx.fill_mask(dst_origin, Current(this).clip_mask, mask_area, source);
+    } else
+      ctx.blit_image(dst_origin, top.image, src_area);
   }
   MarkCurrentDirty(this, top.dirty_region);
 }
@@ -631,6 +712,81 @@ void Canvas::Skew(double sx, double sy) {
 }
 
 void Canvas::Rotate(double radians) { Current(this).transform.rotate(radians); }
+
+namespace {
+filters::Bitmap ReadBitmap(const BLImage &image) {
+  filters::Bitmap out(image.width(), image.height());
+  BLImage converted = image;
+  if (converted.convert(BL_FORMAT_PRGB32) != BL_SUCCESS)
+    throw std::runtime_error("filter_image: conversion failed");
+  BLImageData data;
+  if (converted.get_data(&data) != BL_SUCCESS)
+    throw std::runtime_error("filter_image: pixel access failed");
+  for (int y = 0; y < out.height; ++y)
+    std::memcpy(out.pixels.data() + size_t(y) * out.width,
+        static_cast<const uint8_t *>(data.pixel_data) + y * data.stride,
+        size_t(out.width) * 4);
+  return out;
+}
+bool WriteBitmap(
+    const filters::Bitmap &source, Image *out, std::string *error) {
+  if (out->image.create(source.width, source.height, BL_FORMAT_PRGB32) !=
+      BL_SUCCESS) {
+    *error = "filter_image: allocation failed";
+    return false;
+  }
+  BLImageData data;
+  if (out->image.make_mutable(&data) != BL_SUCCESS) {
+    *error = "filter_image: pixel access failed";
+    return false;
+  }
+  for (int y = 0; y < source.height; ++y)
+    std::memcpy(static_cast<uint8_t *>(data.pixel_data) + y * data.stride,
+        source.pixels.data() + size_t(y) * source.width,
+        size_t(source.width) * 4);
+  return true;
+}
+} // namespace
+bool Canvas::FilterImage(const Image &source, const PixelFilter &filter,
+    Image *out, std::string *error) {
+  if (source.image.is_empty()) {
+    *error = "filter_image: empty source";
+    return false;
+  }
+  try {
+    auto bitmap = ReadBitmap(source.image);
+    filters::ColorKernel kernel(filter);
+    for (auto &p : bitmap.pixels)
+      p = kernel(p);
+    return WriteBitmap(bitmap, out, error);
+  } catch (const std::exception &e) {
+    *error = e.what();
+    return false;
+  }
+}
+bool Canvas::FilterImage(const Image &source, const ImageFilter<Image> &filter,
+    Image *out, std::string *error) {
+  if (source.image.is_empty()) {
+    *error = "filter_image: empty source";
+    return false;
+  }
+  try {
+    auto bitmap = ReadBitmap(source.image);
+    std::optional<filters::Bitmap> map;
+    if (filter.kind == FilterKind::Displacement) {
+      if (filter.map.image.is_empty()) {
+        *error = "filter_image: empty displacement map";
+        return false;
+      }
+      map = ReadBitmap(filter.map.image);
+    }
+    return WriteBitmap(
+        filters::Apply(bitmap, filter, map ? &*map : nullptr), out, error);
+  } catch (const std::exception &e) {
+    *error = e.what();
+    return false;
+  }
+}
 
 bool Canvas::Snapshot(Image *image, std::string *error) {
   Flush();

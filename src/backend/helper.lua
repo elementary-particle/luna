@@ -83,6 +83,7 @@ return function(canvas_mt, path_mt)
 
   local allowed_paint_keys = {
     shader = true,
+    pixel_filter = true,
     alpha = true,
     blend_mode = true,
     style = true,
@@ -420,7 +421,8 @@ return function(canvas_mt, path_mt)
       paint.alpha,
       normalize_blend_mode(paint.blend_mode, (level or 3) + 1),
       style,
-      stroke_width
+      stroke_width,
+      type(paint.pixel_filter) == "table" and self:pixel_filter(paint.pixel_filter) or paint.pixel_filter
     )
   end
 

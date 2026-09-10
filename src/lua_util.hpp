@@ -7,10 +7,38 @@ extern "C" {
 #include "lualib.h"
 }
 
+#include <algorithm>
+#include <cstddef>
 #include <functional>
 #include <utility>
 
 namespace lua {
+
+// Allocation pressure shared by all coroutines of one Lua state. Native image
+// storage is invisible to Lua's allocator. Defer GC until the frame boundary,
+// after bindings and renderer submissions have finished using their objects.
+inline char native_allocation_key;
+inline void AccountNativeAllocation(lua_State *L, size_t bytes) {
+  lua_pushlightuserdata(L, &native_allocation_key);
+  lua_rawget(L, LUA_REGISTRYINDEX);
+  double pending = lua_tonumber(L, -1);
+  lua_pop(L, 1);
+  lua_pushlightuserdata(L, &native_allocation_key);
+  lua_pushnumber(L, std::min(pending + double(bytes), 64.0 * 1024 * 1024));
+  lua_rawset(L, LUA_REGISTRYINDEX);
+}
+inline void StepNativeGC(lua_State *L) {
+  lua_pushlightuserdata(L, &native_allocation_key);
+  lua_rawget(L, LUA_REGISTRYINDEX);
+  double pending = lua_tonumber(L, -1);
+  lua_pop(L, 1);
+  int kb = std::min(16384, int(pending / 1024));
+  lua_pushlightuserdata(L, &native_allocation_key);
+  lua_pushnumber(L, std::max(0.0, pending - double(kb) * 1024));
+  lua_rawset(L, LUA_REGISTRYINDEX);
+  // A baseline step also collects paints/shaders retaining older images.
+  lua_gc(L, LUA_GCSTEP, std::max(64, kb));
+}
 
 inline int DestroyFunction(lua_State *L) {
   auto *f = static_cast<std::function<int(lua_State *)> *>(lua_touserdata(L, 1));

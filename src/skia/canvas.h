@@ -40,6 +40,7 @@ using ::skia::textlayout::TextAlign;
 struct Image {
   static constexpr const char *MT = "luna.Image";
   sk_sp<SkImage> sk;
+  size_t NativeBytes() const { return sk ? size_t(sk->width()) * sk->height() * 4 : 0; }
 
   Image() = default;
   explicit Image(sk_sp<SkImage> image) : sk(std::move(image)) {}
@@ -105,6 +106,7 @@ public:
     Paint() { sk.setAntiAlias(true); }
     void SetShader(Shader const &shader);
     void SetAlpha(double alpha);
+    void SetPixelFilter(const PixelFilter &filter);
     void SetBlendMode(SkBlendMode blend_mode);
     void SetFillStyle();
     void SetStrokeStyle(double stroke_width);
@@ -161,6 +163,11 @@ public:
   void Scale(double sx, double sy);
   void Skew(double sx, double sy);
   void Rotate(double radians);
+
+  bool FilterImage(const Image &source, const PixelFilter &filter, Image *out,
+      std::string *error);
+  bool FilterImage(const Image &source, const ImageFilter<Image> &filter,
+      Image *out, std::string *error);
 
   bool Snapshot(Image *image, std::string *error) const;
 

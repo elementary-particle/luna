@@ -409,8 +409,16 @@ void SkiaRenderer::FiniTracyVulkan() {
 void SkiaRenderer::CreateSwapchain() {
   // Get surface extent
   auto surface_caps = physical_device_.getSurfaceCapabilitiesKHR(surface_);
-  if (surface_caps.currentExtent.height !=
-      std::numeric_limits<uint32_t>::max()) {
+  bool fixed_extent = surface_caps.currentExtent.height !=
+      std::numeric_limits<uint32_t>::max();
+#if defined(__ANDROID__)
+  // Android may retain the natural-orientation currentExtent after rotation.
+  // With identity preTransform, use SDL's oriented drawable size, matching our
+  // canvas and input viewport. Android permits any extent within the limits.
+  // https://docs.vulkan.org/spec/latest/chapters/VK_KHR_surface/wsi.html
+  fixed_extent = false;
+#endif
+  if (fixed_extent) {
     surface_extent_ = surface_caps.currentExtent;
   } else {
     surface_extent_.width = std::clamp(static_cast<uint32_t>(pixel_width_),
@@ -1123,6 +1131,7 @@ int SkiaRenderer::LoadImageJob::Finish(lua_State *L) {
     return 0;
   }
   auto *image = lua::New<Image>(L, std::move(image_));
+  lua::AccountNativeAllocation(L, image->NativeBytes());
 
   lua_pushnumber(L, image->sk->width());
   lua_pushnumber(L, image->sk->height());
@@ -1173,6 +1182,7 @@ int SkiaRenderer::L_MakeCanvas(lua_State *L) {
   Canvas *canvas = lua::New<Canvas>(L);
   canvas->set_font_manager(r->font_mgr_);
   canvas->set_surface(surface);
+  lua::AccountNativeAllocation(L, size_t(width) * height * 4);
   return 1;
 }
 

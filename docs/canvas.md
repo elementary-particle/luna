@@ -108,3 +108,7 @@ luna.window:clip_rect(60, 60, 260, 260)
 luna.window:draw_path(ring, fill)
 luna.window:restore()
 ```
+
+Pixel filters can be attached to paints and layers. Image filters operate on
+images or canvas snapshots; see [Filters](filters.md) for constructors, sampling,
+alpha conventions, output bounds, and backend costs.

@@ -101,3 +101,11 @@ mixer-wide pause when a Lua coroutine waits.
 Normal `not_found` filesystem results (for example an empty slot on first
 launch) are logged at debug level. The future still returns the same typed
 error; this does not suppress it or convert failure into success.
+
+### Pixel and image filters
+
+`canvas:pixel_filter(options)` compiles a color matrix or basic adjustment;
+`paint.pixel_filter` applies it before coverage and blending, including at layer
+restore. `canvas:image_filter(options)` compiles blur, convolution, erode, dilate,
+or displacement. `canvas:filter_image(image, filter)` creates a filtered image
+with the same dimensions. See [filter operations and semantics](filters.md).

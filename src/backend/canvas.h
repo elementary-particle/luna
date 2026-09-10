@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "backend/enums.h"
+#include "backend/filter_binding.h"
 #include "backend/path.h"
 #include "lua_util.hpp"
 
@@ -155,6 +156,7 @@ private:
     if (!canvas->Snapshot(image, &error)) {
       return luaL_error(L, "%s", error.c_str());
     }
+    lua::AccountNativeAllocation(L, image->NativeBytes());
     return 1;
   }
 
@@ -188,6 +190,26 @@ private:
         return luaL_error(L, "unknown paint style %d", style);
       }
     }
+    if (!lua_isnoneornil(L, 7))
+      paint->SetPixelFilter(*lua::Check<PixelFilter>(L, 7));
+    return 1;
+  }
+
+  static int L_FilterImage(lua_State *L) {
+    auto *canvas = lua::Check<Canvas>(L, 1);
+    auto *source = lua::Check<Image>(L, 2);
+    auto *out = lua::New<Image>(L);
+    std::string error;
+    bool ok;
+    if (lua::Test<PixelFilter>(L, 3))
+      ok = canvas->FilterImage(
+          *source, *lua::Check<PixelFilter>(L, 3), out, &error);
+    else
+      ok = canvas->FilterImage(
+          *source, *lua::Check<ImageFilter<Image>>(L, 3), out, &error);
+    if (!ok)
+      return luaL_error(L, "%s", error.c_str());
+    lua::AccountNativeAllocation(L, out->NativeBytes());
     return 1;
   }
 
@@ -583,6 +605,10 @@ private:
   }
 
   static void BindSupportTypes(lua_State *L) {
+    lua::NewType<PixelFilter>(L);
+    lua_pop(L, 1);
+    lua::NewType<ImageFilter<Image>>(L);
+    lua_pop(L, 1);
     lua::NewType<Paint>(L);
     lua_pop(L, 1);
     lua::NewType<Font>(L);
@@ -621,6 +647,12 @@ private:
   }
 
   static void BindFactoryMethods(lua_State *L) {
+    lua_pushcfunction(L, &filter_binding::Pixel);
+    lua_setfield(L, -2, "pixel_filter");
+    lua_pushcfunction(L, &filter_binding::ImageFactory<Image>);
+    lua_setfield(L, -2, "image_filter");
+    lua_pushcfunction(L, &L_FilterImage);
+    lua_setfield(L, -2, "filter_image");
     lua_newtable(L);
     B::SetEnums(L);
     lua_setfield(L, -2, "_constants");

@@ -28,8 +28,17 @@ Blend2D remains the default. Skia uses the desktop Graphite backend and requires
 Vulkan 1.1 or newer; select Blend2D if a device's Vulkan driver cannot run it.
 Resizing waits for 75 ms of quiet, with the coalescing delay capped at 250 ms
 during a continuous drag, retaining the last displayed frame between updates. Android
-orientation is handled by the compositor; persistent Vulkan `SUBOPTIMAL` hints
+orientation is handled by the compositor. The swapchain uses SDL’s current
+drawable dimensions so landscape drawing and touch coordinates agree even when
+Vulkan reports a portrait `currentExtent`. Persistent Vulkan `SUBOPTIMAL` hints
 alone do not trigger repeated rebuilds.
+
+Native image allocations (loaded images, offscreen canvases, snapshots and
+filtered outputs) contribute to incremental Lua collection at every frame boundary,
+including slow and unpaced frames. This prevents small Lua wrappers from retaining
+large native/GPU images until device memory is exhausted. Shared or copy-on-write
+images are counted conservatively; this is allocation pressure, not a measurement
+of resident GPU memory.
 
 ## Run bundles without importing
 

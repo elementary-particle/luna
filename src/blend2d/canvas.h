@@ -1,6 +1,7 @@
 #ifndef LUNA_BLEND2D_CANVAS_H
 #define LUNA_BLEND2D_CANVAS_H
 
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -19,6 +20,7 @@ struct Canvas;
 struct Image {
   static constexpr const char *MT = "luna.Image";
   BLImage image;
+  size_t NativeBytes() const { return size_t(image.width()) * image.height() * 4; }
 };
 
 struct Path {
@@ -78,13 +80,14 @@ struct Paint {
   // constant, gradient, or image pattern.
   Shader shader;
   double alpha = 1.0;
-  // TODO: implement filters
+  std::shared_ptr<const filters::ColorKernel> pixel_filter;
   // Composition op when the fragments land on the image.
   BLCompOp comp_op = BL_COMP_OP_SRC_OVER;
   Style style = FillStyle{};
 
   void SetShader(Shader const &shader);
   void SetAlpha(double alpha);
+  void SetPixelFilter(const PixelFilter &filter);
   void SetBlendMode(BLCompOp blend_mode);
   void SetFillStyle();
   void SetStrokeStyle(double stroke_width);
@@ -217,6 +220,11 @@ struct Canvas {
   void Scale(double sx, double sy);
   void Skew(double sx, double sy);
   void Rotate(double radians);
+
+  bool FilterImage(const Image &source, const PixelFilter &filter, Image *out,
+      std::string *error);
+  bool FilterImage(const Image &source, const ImageFilter<Image> &filter,
+      Image *out, std::string *error);
 
   bool Snapshot(Image *image, std::string *error);
 

@@ -51,3 +51,9 @@ if(LUNA_BUILD_APP AND LUNA_BUILD_RENDERING_TESTS AND LUNA_BACKEND_BLEND2D
     WORKING_DIRECTORY "${PROJECT_BINARY_DIR}")
   add_dependencies(luna_rendering_tests luna)
 endif()
+
+# Manual CPU kernel timing tool; not a pass/fail performance test.
+if(LUNA_BUILD_RENDERING_TESTS)
+  add_executable(luna_filters_bench filters_bench.cpp)
+  target_include_directories(luna_filters_bench PRIVATE ${PROJECT_SOURCE_DIR}/src)
+endif()

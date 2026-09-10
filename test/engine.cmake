@@ -213,3 +213,27 @@ if(NOT EXISTS "${root}/data/luna/luna-manifest-test/user/identity")
   message(FATAL_ERROR "manifest game id did not isolate user storage")
 endif()
 file(REMOVE "${root}/game.json")
+
+# Native snapshots can outgrow device memory without appreciably growing Lua's
+# heap. Collection must also advance when frame pacing is disabled.
+check_script(native_image_gc 0 [=[
+local l = require('luna')
+l.set_frame_time(0)
+local weak = setmetatable({}, {__mode='v'})
+l.start(function()
+  local canvas = l.make_canvas(256, 256)
+  local held
+  for i=1,160 do
+    canvas:clear(0xff123456)
+    local image = canvas:snapshot()
+    weak[i] = image
+    if i==1 then held=image end
+    l.window:draw_rect(0,0,256,256,{shader={type='image',image=image}})
+    l.next_frame()
+  end
+  local retained=0
+  for _ in pairs(weak) do retained=retained+1 end
+  assert(retained<40, 'native snapshots are not collected: '..retained)
+  assert(weak[1]==held, 'live image was collected')
+end)
+]=])

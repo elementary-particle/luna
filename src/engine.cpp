@@ -294,15 +294,14 @@ bool Engine::Run(std::string_view entry_path) {
       break;
     }
 
+    {
+      ZoneScopedN("Lua GC");
+      lua::StepNativeGC(L_);
+    }
     auto now = FrameClock::now();
     const Seconds target_frame_time = frame_time_;
     if (target_frame_time > Seconds::zero()) {
       next_frame_deadline += ToClockDuration(target_frame_time);
-      if (now < next_frame_deadline) {
-        ZoneScopedN("Lua GC");
-        lua_gc(L_, LUA_GCSTEP, 1);
-        now = FrameClock::now();
-      }
       if (now < next_frame_deadline) {
         now = DelayUntil(next_frame_deadline);
         AdvanceTime(ToSeconds(now - last), target_frame_time);

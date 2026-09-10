@@ -1,0 +1,30 @@
+local l = require('luna')
+l.start(function()
+  local c = l.make_canvas(192, 144)
+  c:clear(0)
+  c:draw_rect(20, 20, 150, 90, {shader={type='linear_gradient',x0=20,y0=20,x1=170,y1=110,colors={0xffff6030,0xff2070ff}}})
+  c:draw_rrect(45, 45, 85, 85, 20, 20, {shader=0x90ffffff})
+  local source = c:snapshot()
+  local images = {source}
+  local filters = {
+    c:pixel_filter{type='saturate',amount=0},
+    c:pixel_filter{type='hue_rotate',amount=120},
+    c:image_filter{type='blur',sigma_x=4},
+    c:image_filter{type='convolution',width=3,kernel={0,-1,0,-1,5,-1,0,-1,0}},
+    c:image_filter{type='erode',radius_x=4},
+    c:image_filter{type='dilate',radius_x=4},
+    c:image_filter{type='displacement',map=source,scale=24,x_channel='r',y_channel='g'},
+  }
+  for _,f in ipairs(filters) do images[#images+1]=l.window:filter_image(source,f) end
+  for frame=1,120 do
+    local g=l.window
+    g:clear(0xff202428)
+    for i,image in ipairs(images) do
+      g:save(); g:translate(10+((i-1)%4)*200,10+math.floor((i-1)/4)*155)
+      g:draw_rect(0,0,192,144,{shader={type='image',image=image}})
+      g:restore()
+    end
+    l.next_frame()
+  end
+  print('LUNA_FILTER_DEMO passed')
+end)

@@ -12,6 +12,8 @@
 #include <skia/modules/skparagraph/include/Metrics.h>
 
 #include "backend/enums.h"
+#include <skia/core/SkColorFilter.h>
+#include <skia/effects/SkImageFilters.h>
 
 namespace luna::backend::skia {
 
@@ -55,8 +57,7 @@ SkSamplingOptions ResolveSampling(ImageSamplingMode sampling) {
   }
 }
 
-bool HitTestPathWithCurrentTransform(
-    SkCanvas *canvas, const SkPath &path,
+bool HitTestPathWithCurrentTransform(SkCanvas *canvas, const SkPath &path,
     const SkMatrix &window_to_surface_matrix, double hit_x, double hit_y) {
   const std::optional<SkPath> transformed =
       path.tryMakeTransform(canvas->getTotalMatrix());
@@ -71,6 +72,102 @@ bool HitTestPathWithCurrentTransform(
 } // namespace
 
 void Canvas::Paint::SetShader(const Shader &shader) { sk.setShader(shader.sk); }
+
+void Canvas::Paint::SetPixelFilter(const PixelFilter &filter) {
+  sk.setColorFilter(SkColorFilters::Matrix(filter.matrix.data()));
+}
+
+namespace {
+SkTileMode FilterTile(FilterEdge edge) {
+  switch (edge) {
+  case FilterEdge::Clamp:
+    return SkTileMode::kClamp;
+  case FilterEdge::Wrap:
+    return SkTileMode::kRepeat;
+  default:
+    return SkTileMode::kDecal;
+  }
+}
+bool RenderFilter(SkCanvas *canvas, const Image &source,
+    sk_sp<SkImageFilter> filter, Image *out, std::string *error) {
+  if (!canvas || !source.sk || !filter) {
+    *error = "filter_image: empty source or unsupported filter";
+    return false;
+  }
+  auto surface = canvas->makeSurface(
+      SkImageInfo::MakeN32Premul(source.sk->width(), source.sk->height()));
+  if (!surface) {
+    *error = "filter_image: failed to allocate render target";
+    return false;
+  }
+  surface->getCanvas()->clear(SK_ColorTRANSPARENT);
+  SkPaint paint;
+  paint.setImageFilter(std::move(filter));
+  surface->getCanvas()->drawPaint(paint);
+  out->sk = surface->makeImageSnapshot();
+  if (!out->sk) {
+    *error = "filter_image: snapshot failed";
+    return false;
+  }
+  return true;
+}
+} // namespace
+
+bool Canvas::FilterImage(const Image &source, const PixelFilter &filter,
+    Image *out, std::string *error) {
+  if (!source.sk) {
+    *error = "filter_image: empty source";
+    return false;
+  }
+  return RenderFilter(sk_, source,
+      SkImageFilters::ColorFilter(SkColorFilters::Matrix(filter.matrix.data()),
+          SkImageFilters::Image(source.sk, SkSamplingOptions()),
+          SkRect::MakeWH(source.sk->width(), source.sk->height())),
+      out, error);
+}
+
+bool Canvas::FilterImage(const Image &source, const ImageFilter<Image> &f,
+    Image *out, std::string *error) {
+  if (!source.sk) {
+    *error = "filter_image: empty source";
+    return false;
+  }
+  auto input = SkImageFilters::Image(source.sk, SkSamplingOptions());
+  const auto bounds = SkRect::MakeWH(source.sk->width(), source.sk->height());
+  sk_sp<SkImageFilter> filter;
+  switch (f.kind) {
+  case FilterKind::Blur:
+    filter = SkImageFilters::Blur(
+        f.sigma_x, f.sigma_y, FilterTile(f.edge), input, bounds);
+    break;
+  case FilterKind::Erode:
+    filter = SkImageFilters::Erode(f.radius_x, f.radius_y, input, bounds);
+    break;
+  case FilterKind::Dilate:
+    filter = SkImageFilters::Dilate(f.radius_x, f.radius_y, input, bounds);
+    break;
+  case FilterKind::Convolution: {
+    // SVG uses convolution; Skia's matrix operation uses correlation.
+    std::vector<float> kernel(f.kernel.rbegin(), f.kernel.rend());
+    filter = SkImageFilters::MatrixConvolution(SkISize::Make(f.width, f.height),
+        kernel.data(), 1.f / f.divisor, f.bias * 255,
+        SkIPoint::Make(f.target_x, f.target_y), FilterTile(f.edge),
+        !f.preserve_alpha, input, bounds);
+    break;
+  }
+  case FilterKind::Displacement:
+    if (!f.map.sk) {
+      *error = "filter_image: empty displacement map";
+      return false;
+    }
+    filter = SkImageFilters::DisplacementMap(
+        static_cast<SkColorChannel>(f.x_channel),
+        static_cast<SkColorChannel>(f.y_channel), f.scale,
+        SkImageFilters::Image(f.map.sk, SkSamplingOptions()), input, bounds);
+    break;
+  }
+  return RenderFilter(sk_, source, std::move(filter), out, error);
+}
 
 void Canvas::Paint::SetAlpha(double alpha) {
   sk.setAlphaf(static_cast<float>(alpha));

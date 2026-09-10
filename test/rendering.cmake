@@ -86,3 +86,12 @@ luna_register_test(luna_paragraph_metrics_test rendering)
 
 # Keep the manual fuzz tool available even when it is not registered in CTest.
 add_dependencies(luna_rendering_tests luna_render_parity)
+
+get_target_property(LUNA_FILTER_TEST_SOURCES luna_render_parity SOURCES)
+list(REMOVE_ITEM LUNA_FILTER_TEST_SOURCES render_parity.cpp)
+add_executable(luna_filters_test filters.cpp ${LUNA_FILTER_TEST_SOURCES})
+target_include_directories(luna_filters_test PRIVATE ${PROJECT_SOURCE_DIR}/src ${PROJECT_SOURCE_DIR}/vendor/tracy)
+target_link_libraries(luna_filters_test PRIVATE fmt::fmt SDL3::SDL3 blend2d::blend2d
+  unofficial::skia::skia unofficial::skia::modules::skparagraph
+  unofficial::skia::modules::skunicode_icu luajit::lib)
+luna_register_test(luna_filters_test rendering)
