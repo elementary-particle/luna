@@ -704,6 +704,12 @@ endif()
 set(LJ_COMPILE_OPTIONS -U_FORTIFY_SOURCE)
 
 target_compile_options(libluajit PRIVATE ${LJ_COMPILE_OPTIONS})
+if(LUAJIT_NO_UNWIND STREQUAL "OFF" AND NOT MSVC
+    AND CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
+  # Lua errors use the platform unwinder. With LTO, C code compiled without
+  # exception support can make C++ callers assume these calls never unwind.
+  target_compile_options(libluajit PRIVATE $<$<COMPILE_LANGUAGE:C>:-fexceptions>)
+endif()
 if(MSVC)
   target_compile_options(libluajit PRIVATE
     "/D_CRT_STDIO_INLINE=__declspec(dllexport)__inline")

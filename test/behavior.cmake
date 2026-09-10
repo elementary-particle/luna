@@ -78,3 +78,15 @@ add_executable(luna_package_test package.cpp
 target_include_directories(luna_package_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(luna_package_test PRIVATE lz4::lz4)
 luna_register_test(luna_package_test behavior)
+
+add_executable(luna_factory_test factory.cpp ${PROJECT_SOURCE_DIR}/src/factory.cpp
+  ${PROJECT_SOURCE_DIR}/src/file_vfs.cpp)
+target_include_directories(luna_factory_test PRIVATE
+  ${PROJECT_SOURCE_DIR}/src ${PROJECT_SOURCE_DIR}/vendor/tracy)
+target_link_libraries(luna_factory_test PRIVATE fmt::fmt)
+luna_register_test(luna_factory_test behavior)
+set_tests_properties(luna_factory_test PROPERTIES TIMEOUT 15)
+
+add_executable(luna_swapchain_resize_test swapchain_resize.cpp)
+target_include_directories(luna_swapchain_resize_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
+luna_register_test(luna_swapchain_resize_test behavior)

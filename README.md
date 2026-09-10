@@ -46,6 +46,13 @@ cmake --preset vcpkg-x64-linux
 cmake --build build
 ```
 
+### Android
+
+A standalone Android Studio project lives in [`android/`](android/README.md).
+It packages the shared engine with SDL3, LuaJIT, and selectable Blend2D (CPU)
+or Skia (Vulkan GPU) rendering for ARM64 devices and x86-64 emulators, with a
+bundled touch demo.
+
 ### Windows
 
 The repo also includes a preset for the custom `x64-windows-clangcl-lto` triplet:

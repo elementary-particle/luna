@@ -53,6 +53,9 @@ public:
   virtual void ReleaseLua(lua_State *L) = 0;
   virtual void Fini() = 0;
   virtual bool BeginFrame(lua_State *L) = 0;
+  // A successful BeginFrame may defer drawing while a GPU surface is resizing.
+  // The engine keeps pumping events and time, but must not use the old canvas.
+  virtual bool IsFrameReady() const { return true; }
   virtual bool EndFrame() = 0;
   virtual void BindLua(lua_State *L) = 0;
   virtual bool SetWindowSize(int width, int height);

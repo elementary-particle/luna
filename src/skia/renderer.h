@@ -26,6 +26,7 @@
 #include "factory.h"
 #include "file_vfs.h"
 #include "renderer_interface.h"
+#include "skia/swapchain_resize.h"
 
 struct lua_State;
 
@@ -75,6 +76,9 @@ private:
   void InitVulkan();
   void InitTracyVulkan(bool calibrated_timestamps);
   void FiniTracyVulkan();
+  void CreateSurface();
+  void ReleasePresentation();
+  static bool SDLCALL WatchLifecycle(void *userdata, SDL_Event *event);
   void CreateSwapchain();
   void CreateTracySwapchainResources();
   void DestroyTracySwapchainResources();
@@ -95,7 +99,10 @@ private:
   int window_canvas_ref_ = LUA_NOREF;
 
   vk::Instance vk_instance_;
-#if !defined NDEBUG
+  uint32_t vulkan_api_version_ = VK_API_VERSION_1_1;
+  SwapchainResize swapchain_resize_;
+  vk::Semaphore frame_acquired_;
+#if !defined(NDEBUG) && !defined(__ANDROID__)
   vk::DebugUtilsMessengerEXT debug_messenger_;
 #endif
   vk::SurfaceKHR surface_;
@@ -134,6 +141,8 @@ private:
   sk_sp<SkFontMgr> font_mgr_;
 
   SkMatrix window_to_surface_matrix_ = SkMatrix::I();
+  bool app_backgrounded_ = false;
+  bool surface_invalid_ = false;
   bool graphics_ready_ = false;
   bool frame_active_ = false;
   bool fatal_error_ = false;
@@ -147,6 +156,7 @@ public:
   void ReleaseLua(lua_State *L) override;
   void Fini() override;
   bool BeginFrame(lua_State *L) override;
+  bool IsFrameReady() const override { return frame_active_; }
   bool EndFrame() override;
   void BindLua(lua_State *L) override;
   bool HasFatalError() const override { return fatal_error_; }

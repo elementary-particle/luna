@@ -23,6 +23,8 @@ public:
   using StartJob = std::function<int(lua_State *, std::unique_ptr<AsyncJob>)>;
   explicit Vfs(std::string root = ".", std::string storage_root = "",
       std::string game_id = "");
+  explicit Vfs(std::shared_ptr<file::FileSource> source,
+      std::string storage_root = "", std::string game_id = "");
   file::Vfs &files() { return *game_; }
   const file::Vfs &files() const { return *game_; }
   const std::string &UserRoot() const { return user_root_; }

@@ -18,6 +18,20 @@ function(luna_register_test target suite)
 endfunction()
 
 include(behavior.cmake)
+if(LUNA_BUILD_RENDERING_TESTS AND LUNA_BACKEND_BLEND2D)
+  add_executable(luna_blend2d_jit_masks_test blend2d_jit_masks.cpp)
+  target_link_libraries(luna_blend2d_jit_masks_test PRIVATE blend2d::blend2d)
+  luna_register_test(luna_blend2d_jit_masks_test rendering)
+  add_executable(luna_blend2d_layer_coordinates_test
+    blend2d_layer_coordinates.cpp
+    ${PROJECT_SOURCE_DIR}/src/blend2d/canvas.cpp
+    ${PROJECT_SOURCE_DIR}/src/blend2d/shader.cpp
+    ${PROJECT_SOURCE_DIR}/src/blend2d/region.cpp
+    ${PROJECT_SOURCE_DIR}/src/blend2d/enums.cpp)
+  target_include_directories(luna_blend2d_layer_coordinates_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
+  target_link_libraries(luna_blend2d_layer_coordinates_test PRIVATE blend2d::blend2d luajit::lib)
+  luna_register_test(luna_blend2d_layer_coordinates_test rendering)
+endif()
 if(LUNA_BUILD_RENDERING_TESTS)
   if(LUNA_BACKEND_SKIA AND LUNA_BACKEND_BLEND2D)
     include(rendering.cmake)

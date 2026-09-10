@@ -71,6 +71,9 @@ private:
   static int L_TrackPlay(lua_State *L);
   static int L_TrackStop(lua_State *L);
   static int L_TrackPlaying(lua_State *L);
+  static int L_TrackPause(lua_State *L);
+  static int L_TrackResume(lua_State *L);
+  static int L_TrackPaused(lua_State *L);
   static int L_TrackStopEvent(lua_State *L);
   static int L_TrackSetGain(lua_State *L);
   static int L_SetMixerGain(lua_State *L);

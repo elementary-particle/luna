@@ -3,6 +3,7 @@
 #define VMA_VULKAN_VERSION 1003000
 #define VMA_IMPLEMENTATION
 #include <vk_mem_alloc.h>
+#include <stdexcept>
 
 #include <skia/gpu/vk/VulkanMemoryAllocator.h>
 
@@ -196,21 +197,25 @@ sk_sp<skgpu::VulkanMemoryAllocator>
 MakeVulkanMemoryAllocator(VkInstance instance, VkPhysicalDevice physical_device,
                           VkDevice device,
                           PFN_vkGetInstanceProcAddr vkGetInstanceProcAddr,
-                          PFN_vkGetDeviceProcAddr vkGetDeviceProcAddr) {
+                          PFN_vkGetDeviceProcAddr vkGetDeviceProcAddr,
+                          uint32_t api_version) {
   VmaVulkanFunctions functions = {};
   functions.vkGetInstanceProcAddr = vkGetInstanceProcAddr;
   functions.vkGetDeviceProcAddr = vkGetDeviceProcAddr;
 
   VmaAllocatorCreateInfo allocator_info = {};
-  allocator_info.flags = VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT;
-  allocator_info.vulkanApiVersion = VK_API_VERSION_1_3;
+  // No optional allocator flags: the logical device does not enable memory_budget.
+  allocator_info.flags = 0;
+  allocator_info.vulkanApiVersion = api_version;
   allocator_info.physicalDevice = physical_device;
   allocator_info.device = device;
   allocator_info.instance = instance;
   allocator_info.pVulkanFunctions = &functions;
 
-  VmaAllocator allocator;
-  vmaCreateAllocator(&allocator_info, &allocator);
+  VmaAllocator allocator = nullptr;
+  if (vmaCreateAllocator(&allocator_info, &allocator) != VK_SUCCESS) {
+    throw std::runtime_error("Could not create Vulkan memory allocator");
+  }
 
   return sk_sp<VulkanMemoryAllocator>(new VulkanMemoryAllocator(allocator));
 }

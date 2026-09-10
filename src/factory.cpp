@@ -13,8 +13,7 @@ void Factory::Start() {
   if (workers_.empty()) {
     shutting_down_ = false;
     for (int i = 0; i < WORKER_COUNT; ++i) {
-      workers_.emplace_back(
-          [this, i](std::stop_token stop_token) { WorkerMain(stop_token, i); });
+      workers_.emplace_back([this, i] { WorkerMain(i); });
     }
   }
 }
@@ -47,14 +46,14 @@ void Factory::Shutdown() {
     shutting_down_ = true;
   }
 
-  for (auto &worker : workers_) {
-    worker.request_stop();
-  }
   jobs_cv_.notify_all();
+  for (auto &worker : workers_) {
+    worker.join();
+  }
   workers_.clear();
 }
 
-void Factory::WorkerMain(std::stop_token stop_token, int i) {
+void Factory::WorkerMain(int i) {
   std::string thread_name(fmt::format("Worker {}", i));
 #if defined(TRACY_ENABLE)
   tracy::SetThreadName(thread_name.c_str());
@@ -65,7 +64,7 @@ void Factory::WorkerMain(std::stop_token stop_token, int i) {
     {
       std::unique_lock<std::mutex> lock(jobs_mu_);
       jobs_cv_.wait(lock,
-          [&]() { return !jobs_.empty() || stop_token.stop_requested(); });
+          [&]() { return !jobs_.empty() || shutting_down_; });
       if (jobs_.empty()) {
         return;
       }

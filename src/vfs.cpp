@@ -352,12 +352,18 @@ file::FileStatus AssetInput::Open(
   return {};
 }
 
-Vfs::Vfs(std::string root, std::string storage_root, std::string game_id) {
-  std::shared_ptr<file::FileSource> source;
-  auto status = file::OpenNativeFileSource(root, {}, &source);
-  if (status.code() == file::FileStatusCode::kNotADirectory)
-    status = file::OpenPackageFileSource(root, {}, &source);
-  RequireStatus(status);
+Vfs::Vfs(std::string root, std::string storage_root, std::string game_id)
+    : Vfs([&] {
+        std::shared_ptr<file::FileSource> source;
+        auto status = file::OpenNativeFileSource(root, {}, &source);
+        if (status.code() == file::FileStatusCode::kNotADirectory)
+          status = file::OpenPackageFileSource(root, {}, &source);
+        RequireStatus(status);
+        return source;
+      }(), std::move(storage_root), std::move(game_id)) {}
+
+Vfs::Vfs(std::shared_ptr<file::FileSource> source, std::string storage_root,
+    std::string game_id) {
   RequireStatus(game_->Mount("/", source));
   game_->SetMemoryBudget(64 * 1024 * 1024);
 

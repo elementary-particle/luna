@@ -682,9 +682,21 @@ void InputSystem::HandleEvent(
     out.has_normalized_position = true;
     out.has_delta = true;
     out.has_pressure = true;
-    out.x = out.normalized_x * static_cast<double>(space.logical_width);
-    out.y = out.normalized_y * static_cast<double>(space.logical_height);
-    out.has_position = space.logical_width > 0 && space.logical_height > 0;
+    // SDL touch coordinates cover the entire window, including the bars around
+    // an aspect-fit canvas. Undo the same pixel viewport transform used to draw.
+    out.has_position = space.logical_width > 0 && space.logical_height > 0 &&
+        space.pixel_width > 0 && space.pixel_height > 0 && space.viewport_scale > 0;
+    if (out.has_position) {
+      const double pixel_x = out.normalized_x * space.pixel_width;
+      const double pixel_y = out.normalized_y * space.pixel_height;
+      out.x = (pixel_x - space.viewport_x) / space.viewport_scale;
+      out.y = (pixel_y - space.viewport_y) / space.viewport_scale;
+      const float density = space.window ? SDL_GetWindowPixelDensity(space.window) : 1.0f;
+      out.raw_x = pixel_x / (density > 0 ? density : 1.0f);
+      out.raw_y = pixel_y / (density > 0 ? density : 1.0f);
+      out.in_bounds = out.x >= 0.0 && out.y >= 0.0 &&
+          out.x <= space.logical_width && out.y <= space.logical_height;
+    }
     events_.push_back(std::move(out));
     break;
   }

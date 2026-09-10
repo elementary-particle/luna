@@ -60,6 +60,10 @@ Engine::Engine(std::filesystem::path root, std::string game_id)
     : renderer_(MakeRendererBackend()),
       vfs_(root.string(), "", std::move(game_id)) {}
 
+Engine::Engine(std::shared_ptr<file::FileSource> source, std::string game_id)
+    : renderer_(MakeRendererBackend()),
+      vfs_(std::move(source), "", std::move(game_id)) {}
+
 bool Engine::Init() {
   log::Info("engine", "initializing");
 
@@ -277,9 +281,11 @@ bool Engine::Run(std::string_view entry_path) {
       alive_task_count_ = 0;
       break;
     }
-    DrainPromiseCompletions();
-    SignalExpiredTimers();
-    Tick();
+    if (renderer_->IsFrameReady()) {
+      DrainPromiseCompletions();
+      SignalExpiredTimers();
+      Tick();
+    }
     if (!renderer_->EndFrame()) {
       log::Error("engine", "renderer failed: {}",
           renderer_->GetFatalError().empty() ? "unknown renderer error"
@@ -351,11 +357,18 @@ void Engine::DrainPromiseCompletions() {
     if (job->Rejected()) {
       promise->settlement = PromiseState::Settlement::REJECTED;
       promise->error = job->GetError();
-      log::Warn("engine", "async job {} rejected: {}", promise_id,
-          promise->error.message());
+      // A missing optional save/settings file is ordinary first-run control
+      // flow. The typed error is still delivered unchanged to every consumer.
+      if (promise->error.code() == file::FileStatusCode::kNotFound) {
+        log::Debug("engine", "async job {} rejected: {}", promise_id,
+            promise->error.message());
+      } else {
+        log::Warn("engine", "async job {} rejected: {}", promise_id,
+            promise->error.message());
+      }
     } else {
       promise->settlement = PromiseState::Settlement::FULFILLED;
-      log::Debug("engine", "async job {} completed", promise_id);
+      // log::Debug("engine", "async job {} completed", promise_id);
     }
 
     job.reset();

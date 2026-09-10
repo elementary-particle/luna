@@ -38,7 +38,7 @@ VULKAN_HPP_DEFAULT_DISPATCH_LOADER_DYNAMIC_STORAGE
 sk_sp<skgpu::VulkanMemoryAllocator> MakeVulkanMemoryAllocator(
     VkInstance instance, VkPhysicalDevice physical_device, VkDevice device,
     PFN_vkGetInstanceProcAddr vkGetInstanceProcAddr,
-    PFN_vkGetDeviceProcAddr vkGetDeviceProcAddr);
+    PFN_vkGetDeviceProcAddr vkGetDeviceProcAddr, uint32_t api_version);
 
 namespace luna::backend::skia {
 
@@ -124,11 +124,19 @@ bool SkiaRenderer::Init() {
       "window created logical={}x{} pixels={}x{} scale={:.2f}", logical_width_,
       logical_height_, pixel_width_, pixel_height_, pixel_viewport_.scale);
 
+#if defined(__ANDROID__)
+  // Android queues these events on the SDL thread inside SDL_PumpEvents,
+  // which may then block until resume. A polling handler runs too late.
+  if (!SDL_AddEventWatch(WatchLifecycle, this)) {
+    SetFatalError(fmt::format("cannot watch Android lifecycle: {}", SDL_GetError()));
+    return false;
+  }
+#endif
   log::Info("renderer", "initialized window state; graphics init deferred");
   return true;
 }
 
-#if !defined(NDEBUG)
+#if !defined(NDEBUG) && !defined(__ANDROID__)
 static VKAPI_ATTR vk::Bool32 VKAPI_CALL DebugCallback(
     vk::DebugUtilsMessageSeverityFlagBitsEXT message_severity,
     vk::DebugUtilsMessageTypeFlagsEXT /*message_type*/,
@@ -163,16 +171,26 @@ void SkiaRenderer::InitVulkan() {
     app_info.setApplicationVersion(vk::makeVersion(0, 1, 0));
     app_info.setPEngineName("Luna");
     app_info.setEngineVersion(vk::makeVersion(0, 1, 0));
-    app_info.setApiVersion(vk::ApiVersion13);
+    if (!VULKAN_HPP_DEFAULT_DISPATCHER.vkEnumerateInstanceVersion) {
+      throw std::runtime_error(
+          "Skia requires Vulkan 1.1 or newer. Select Blend2D on this device.");
+    }
+    vulkan_api_version_ = std::min(vk::enumerateInstanceVersion(), vk::ApiVersion13);
+    if (vulkan_api_version_ < vk::ApiVersion11) {
+      throw std::runtime_error(
+          "Skia requires Vulkan 1.1 or newer. Select Blend2D on this device.");
+    }
+    app_info.setApiVersion(vulkan_api_version_);
 
     std::vector<char const *> layers, extensions;
     {
       uint32_t extension_count;
       char const *const *sdl_extensions =
           SDL_Vulkan_GetInstanceExtensions(&extension_count);
+      if (!sdl_extensions) throw std::runtime_error(SDL_GetError());
       extensions = {sdl_extensions, sdl_extensions + extension_count};
     }
-#if !defined NDEBUG
+#if !defined(NDEBUG) && !defined(__ANDROID__)
     layers.push_back("VK_LAYER_KHRONOS_validation");
     extensions.push_back(vk::EXTDebugUtilsExtensionName);
 #endif
@@ -181,7 +199,7 @@ void SkiaRenderer::InitVulkan() {
     VULKAN_HPP_DEFAULT_DISPATCHER.init(vk_instance_);
     log::Debug("renderer", "created Vulkan instance");
 
-#if !defined NDEBUG
+#if !defined(NDEBUG) && !defined(__ANDROID__)
     vk::DebugUtilsMessengerCreateInfoEXT create_info{{},
         vk::DebugUtilsMessageSeverityFlagBitsEXT::eVerbose |
             vk::DebugUtilsMessageSeverityFlagBitsEXT::eWarning |
@@ -195,9 +213,7 @@ void SkiaRenderer::InitVulkan() {
 #endif
   }
 
-  VkSurfaceKHR surface;
-  SDL_Vulkan_CreateSurface(window_, vk_instance_, nullptr, &surface);
-  surface_ = surface;
+  CreateSurface();
   log::Debug("renderer", "created Vulkan surface");
 
   {
@@ -256,7 +272,8 @@ void SkiaRenderer::InitVulkan() {
           : "missing";
       auto present_mode_name =
           present_mode ? vk::to_string(*present_mode) : "missing";
-      bool compatible = queue_index.has_value() && surface_format.has_value() &&
+      bool compatible = properties.apiVersion >= vk::ApiVersion11 &&
+          queue_index.has_value() && surface_format.has_value() &&
           present_mode.has_value();
       log::Debug("renderer",
           "device='{}' queue_family_index={} surface_format={} color_space={} "
@@ -284,6 +301,8 @@ void SkiaRenderer::InitVulkan() {
     throw std::runtime_error("no compatible Vulkan device found");
   }
 
+  vulkan_api_version_ = std::min(
+      vulkan_api_version_, physical_device_.getProperties().apiVersion);
   bool calibrated_timestamps = false;
   {
     std::vector<vk::DeviceQueueCreateInfo> queue_info;
@@ -408,14 +427,28 @@ void SkiaRenderer::CreateSwapchain() {
   swapchain_info.imageColorSpace = device_caps_.surface_format.colorSpace;
   swapchain_info.imageExtent = surface_extent_;
   swapchain_info.imageArrayLayers = 1;
-  swapchain_info.imageUsage = vk::ImageUsageFlagBits::eTransferSrc |
-      vk::ImageUsageFlagBits::eTransferDst |
-      vk::ImageUsageFlagBits::eInputAttachment |
-      vk::ImageUsageFlagBits::eColorAttachment;
+  swapchain_info.imageUsage = surface_caps.supportedUsageFlags &
+      (vk::ImageUsageFlagBits::eTransferSrc | vk::ImageUsageFlagBits::eTransferDst |
+          vk::ImageUsageFlagBits::eInputAttachment |
+          vk::ImageUsageFlagBits::eColorAttachment);
   swapchain_info.imageSharingMode = vk::SharingMode::eExclusive;
 
-  swapchain_info.preTransform = surface_caps.currentTransform;
-  swapchain_info.compositeAlpha = vk::CompositeAlphaFlagBitsKHR::eOpaque;
+  // Canvas coordinates already follow SDL's current display orientation. Do
+  // not claim pre-rotation: that would require rotating our drawing matrix and
+  // keeping the swapchain extent in the display's natural orientation.
+  if (!(surface_caps.supportedTransforms & vk::SurfaceTransformFlagBitsKHR::eIdentity)) {
+    throw std::runtime_error("Vulkan surface does not support unrotated presentation");
+  }
+  swapchain_info.preTransform = vk::SurfaceTransformFlagBitsKHR::eIdentity;
+  for (auto alpha : {vk::CompositeAlphaFlagBitsKHR::eOpaque,
+           vk::CompositeAlphaFlagBitsKHR::eInherit,
+           vk::CompositeAlphaFlagBitsKHR::ePreMultiplied,
+           vk::CompositeAlphaFlagBitsKHR::ePostMultiplied}) {
+    if (surface_caps.supportedCompositeAlpha & alpha) {
+      swapchain_info.compositeAlpha = alpha;
+      break;
+    }
+  }
   swapchain_info.presentMode = device_caps_.present_mode;
   swapchain_info.clipped = true;
 
@@ -449,10 +482,7 @@ void SkiaRenderer::CreateSwapchain() {
       skgpu::Mipmapped::kNo, 0,
       static_cast<VkFormat>(device_caps_.surface_format.format),
       static_cast<VkImageTiling>(vk::ImageTiling::eOptimal),
-      static_cast<VkImageUsageFlags>(vk::ImageUsageFlagBits::eTransferSrc |
-          vk::ImageUsageFlagBits::eTransferDst |
-          vk::ImageUsageFlagBits::eInputAttachment |
-          vk::ImageUsageFlagBits::eColorAttachment),
+      static_cast<VkImageUsageFlags>(swapchain_info.imageUsage),
       static_cast<VkSharingMode>(vk::SharingMode::eExclusive),
       static_cast<VkImageAspectFlags>(vk::ImageAspectFlagBits::eColor), {}};
 }
@@ -487,7 +517,7 @@ void SkiaRenderer::InitSkia() {
   vk_context.fDevice = device_;
   vk_context.fQueue = graphics_queue_;
   vk_context.fGraphicsQueueIndex = device_caps_.queue_family_index;
-  vk_context.fMaxAPIVersion = vk::ApiVersion13;
+  vk_context.fMaxAPIVersion = vulkan_api_version_;
   vk_context.fGetProc = [](const char *name, VkInstance instance,
                             VkDevice device) {
     PFN_vkVoidFunction p = nullptr;
@@ -502,7 +532,7 @@ void SkiaRenderer::InitSkia() {
   vk_context.fMemoryAllocator =
       MakeVulkanMemoryAllocator(vk_instance_, physical_device_, device_,
           VULKAN_HPP_DEFAULT_DISPATCHER.vkGetInstanceProcAddr,
-          VULKAN_HPP_DEFAULT_DISPATCHER.vkGetDeviceProcAddr);
+          VULKAN_HPP_DEFAULT_DISPATCHER.vkGetDeviceProcAddr, vulkan_api_version_);
 
   skgpu::graphite::ContextOptions options = {};
 
@@ -603,6 +633,9 @@ void SkiaRenderer::DestroyTracySwapchainResources() {
 }
 
 void SkiaRenderer::Fini() {
+#if defined(__ANDROID__)
+  SDL_RemoveEventWatch(WatchLifecycle, this);
+#endif
   frame_active_ = false;
 
   if (sk_context_ || sk_recorder_) {
@@ -628,7 +661,7 @@ void SkiaRenderer::Fini() {
     surface_ = vk::SurfaceKHR{};
   }
 
-#if !defined(NDEBUG)
+#if !defined(NDEBUG) && !defined(__ANDROID__)
   if (vk_instance_ && debug_messenger_) {
     vk_instance_.destroyDebugUtilsMessengerEXT(debug_messenger_);
     debug_messenger_ = vk::DebugUtilsMessengerEXT{};
@@ -656,16 +689,77 @@ bool SkiaRenderer::BeginFrame(lua_State *L) {
   frame_active_ = false;
   PumpSdlEvents();
 
+  if (app_backgrounded_) {
+    SDL_Delay(4);
+    return !fatal_error_;
+  }
   if (!EnsureGraphicsReady()) {
     return false;
   }
+  if (surface_invalid_ || !surface_) {
+    try {
+      ReleasePresentation();
+      CreateSurface();
+      surface_invalid_ = false;
+      RecreateSwapchain();
+    } catch (const std::exception &e) {
+      SetFatalError(fmt::format("surface recovery failed: {}", e.what()));
+    }
+    if (fatal_error_) return false;
+    if (surface_invalid_) return true;
+  }
 
   if (swapchain_dirty_) {
-    RecreateSwapchain();
-    if (fatal_error_) {
-      return false;
-    }
+    swapchain_resize_.Request(pixel_width_, pixel_height_, SDL_GetTicks());
+    swapchain_dirty_ = false;
   }
+  if (SDL_GetWindowFlags(window_) & SDL_WINDOW_MINIMIZED) {
+    SDL_Delay(4);
+    return true;
+  }
+  if (swapchain_resize_.Pending()) {
+    if (!swapchain_resize_.Ready(SDL_GetTicks())) {
+      SDL_Delay(4);
+      return true;
+    }
+    RecreateSwapchain();
+    if (fatal_error_) return false;
+    if (surface_invalid_) return true;
+  }
+
+  // Acquire before recording any drawing or asset work. OUT_OF_DATE can then
+  // defer the entire frame without dropping uploads or exposing a stale canvas.
+  if (acquired_sems_.empty()) {
+    sk_context_->submit(skgpu::graphite::SyncToCpu::kYes);
+  }
+  if (acquired_sems_.empty()) {
+    SetFatalError("no available Vulkan acquire semaphore");
+    return false;
+  }
+  frame_acquired_ = acquired_sems_.front();
+  auto result = device_.acquireNextImageKHR(
+      swapchain_, 1000000, frame_acquired_, {}, &image_index_);
+  if (result == vk::Result::eErrorSurfaceLostKHR) {
+    surface_invalid_ = true;
+    frame_active_ = false;
+    return true;
+  }
+  if (result == vk::Result::eErrorOutOfDateKHR) {
+    swapchain_resize_.Request(pixel_width_, pixel_height_, SDL_GetTicks(), true);
+    return true;
+  }
+  if (result == vk::Result::eTimeout || result == vk::Result::eNotReady) {
+    SDL_Delay(4);
+    return true;
+  }
+  if (result != vk::Result::eSuccess && result != vk::Result::eSuboptimalKHR) {
+    SetFatalError(fmt::format("acquireNextImageKHR failed: {}", vk::to_string(result)));
+    return false;
+  }
+  acquired_sems_.pop_front();
+  signaled_sems_.push_back(frame_acquired_);
+  // SUBOPTIMAL alone is still presentable. Actual SDL size changes and
+  // OUT_OF_DATE request rebuilding; persistent driver hints must not loop.
 
   SkCanvas *sk = sk_recorder_->makeDeferredCanvas(
       MakeSurfaceImageInfo(static_cast<int>(surface_extent_.width),
@@ -766,37 +860,7 @@ bool SkiaRenderer::EndFrame() {
     return false;
   }
 
-  vk::Semaphore acquired;
-  if (acquired_sems_.empty()) {
-    sk_context_->submit(skgpu::graphite::SyncToCpu::kYes);
-  }
-  acquired = acquired_sems_.front();
-  acquired_sems_.pop_front();
-  signaled_sems_.push_back(acquired);
-
-  auto next_index = device_.acquireNextImageKHR(
-      swapchain_, std::numeric_limits<uint64_t>::max(), acquired);
-  if (next_index.result == vk::Result::eTimeout ||
-      next_index.result == vk::Result::eNotReady) {
-    log::Warn("renderer", "acquireNextImageKHR returned {}",
-        vk::to_string(next_index.result));
-    frame_active_ = false;
-    return true;
-  }
-  if (next_index.result != vk::Result::eSuccess &&
-      next_index.result != vk::Result::eSuboptimalKHR) {
-    if (next_index.result == vk::Result::eErrorOutOfDateKHR) {
-      swapchain_dirty_ = true;
-    }
-    SetFatalError(fmt::format(
-        "acquireNextImageKHR failed: {}", vk::to_string(next_index.result)));
-    frame_active_ = false;
-    return false;
-  }
-  if (next_index.result == vk::Result::eSuboptimalKHR) {
-    swapchain_dirty_ = true;
-  }
-  image_index_ = next_index.value;
+  const vk::Semaphore acquired = frame_acquired_;
 
   const bool profile_gpu_frame = tracy_vk_ready_ &&
       image_index_ < tracy_begin_command_buffers_.size() &&
@@ -897,18 +961,22 @@ bool SkiaRenderer::EndFrame() {
   }
 
   vk::PresentInfoKHR present_info{{present_wait}, {swapchain_}, {image_index_}};
-  auto result = graphics_queue_.presentKHR(present_info);
+  auto result = graphics_queue_.presentKHR(&present_info);
+  if (result == vk::Result::eErrorSurfaceLostKHR) {
+    surface_invalid_ = true;
+    frame_active_ = false;
+    return true;
+  }
+  if (result == vk::Result::eErrorOutOfDateKHR) {
+    swapchain_resize_.Request(pixel_width_, pixel_height_, SDL_GetTicks(), true);
+    frame_active_ = false;
+    return true;
+  }
   if (result != vk::Result::eSuccess && result != vk::Result::eSuboptimalKHR) {
-    if (result == vk::Result::eErrorOutOfDateKHR) {
-      swapchain_dirty_ = true;
-    }
     SetFatalError(fmt::format("presentKHR failed for image_index={}: {}",
         image_index_, vk::to_string(result)));
     frame_active_ = false;
     return false;
-  }
-  if (result == vk::Result::eSuboptimalKHR) {
-    swapchain_dirty_ = true;
   }
   frame_active_ = false;
   // log::Debug("renderer", "presented frame image_index={}", image_index_);
@@ -939,7 +1007,47 @@ bool SkiaRenderer::EnsureGraphicsReady() {
   }
 
   graphics_ready_ = true;
+  swapchain_resize_.Built(pixel_width_, pixel_height_);
   swapchain_dirty_ = false;
+  return true;
+}
+
+void SkiaRenderer::CreateSurface() {
+  VkSurfaceKHR surface = VK_NULL_HANDLE;
+  if (!SDL_Vulkan_CreateSurface(window_, vk_instance_, nullptr, &surface)) {
+    throw std::runtime_error(fmt::format("SDL_Vulkan_CreateSurface failed: {}", SDL_GetError()));
+  }
+  surface_ = surface;
+}
+
+void SkiaRenderer::ReleasePresentation() {
+  // Keep the device, recorder, and game-owned textures alive across suspension.
+  // Drain recording callbacks before destroying the semaphores they recycle.
+  if (sk_context_) sk_context_->submit(skgpu::graphite::SyncToCpu::kYes);
+  if (device_) device_.waitIdle();
+  DestroySwapchain();
+  if (surface_) {
+    SDL_Vulkan_DestroySurface(vk_instance_, surface_, nullptr);
+    surface_ = vk::SurfaceKHR{};
+  }
+  frame_active_ = false;
+}
+
+bool SDLCALL SkiaRenderer::WatchLifecycle(void *userdata, SDL_Event *event) {
+  auto &renderer = *static_cast<SkiaRenderer *>(userdata);
+  if (event->type == SDL_EVENT_WILL_ENTER_BACKGROUND) {
+    renderer.app_backgrounded_ = true;
+    try {
+      renderer.ReleasePresentation();
+      log::Info("renderer", "released Vulkan presentation for background");
+    } catch (const std::exception &e) {
+      // Never unwind through SDL's C event callback.
+      renderer.SetFatalError(fmt::format("surface suspension failed: {}", e.what()));
+    }
+  } else if (event->type == SDL_EVENT_DID_ENTER_FOREGROUND) {
+    renderer.app_backgrounded_ = false;
+    // Recreate only after SDL has finished restoring its native window.
+  }
   return true;
 }
 
@@ -948,16 +1056,22 @@ void SkiaRenderer::RecreateSwapchain() {
     return;
   }
 
+  if (sk_context_) sk_context_->submit(skgpu::graphite::SyncToCpu::kYes);
   if (device_) {
     device_.waitIdle();
   }
   DestroySwapchain();
   try {
     CreateSwapchain();
+  } catch (const vk::SurfaceLostKHRError &) {
+    // Android can withdraw the window between pumping events and rebuilding.
+    surface_invalid_ = true;
+    return;
   } catch (const std::exception &e) {
     SetFatalError(fmt::format("swapchain recreation failed: {}", e.what()));
     return;
   }
+  swapchain_resize_.Built(pixel_width_, pixel_height_);
   swapchain_dirty_ = false;
   log::Info("renderer",
       "recreated swapchain logical={}x{} pixels={}x{} scale={:.2f}",

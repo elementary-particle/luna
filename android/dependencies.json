@@ -1,0 +1,22 @@
+[
+  {
+    "name": "SDL",
+    "url": "https://codeload.github.com/libsdl-org/SDL/tar.gz/refs/tags/release-3.4.2",
+    "sha256": "515ee4ad6e910e0ad8d8bbccb24ac52dd16c419e23eea3fb83541d20130c7aaa"
+  },
+  {
+    "name": "SDL_mixer",
+    "url": "https://codeload.github.com/libsdl-org/SDL_mixer/tar.gz/refs/tags/release-3.2.0",
+    "sha256": "1077fef4a6e9513027da0a08e6f1b8645f8c88c8bef001c17befeb52b129b5dd"
+  },
+  {
+    "name": "fmt",
+    "url": "https://codeload.github.com/fmtlib/fmt/tar.gz/refs/tags/11.1.4",
+    "sha256": "ac366b7b4c2e9f0dde63a59b3feb5ee59b67974b14ee5dc9ea8ad78aa2c1ee1e"
+  },
+  {
+    "name": "lz4",
+    "url": "https://codeload.github.com/lz4/lz4/tar.gz/refs/tags/v1.10.0",
+    "sha256": "537512904744b35e232912055ccf8ec66d768639ff3abe5788d90d792ec5f48b"
+  }
+]

@@ -23,6 +23,12 @@ public:
   bool HasFatalError() const override { return false; }
   const std::string &GetFatalError() const override { return error_; }
 
+  void SetPixelSize(int width, int height) {
+    pixel_width_ = width;
+    pixel_height_ = height;
+    UpdateWindowTransform();
+  }
+
   void InjectEvent(const SDL_Event &event) {
     input_.HandleEvent(event, GetInputCoordinateSpace());
   }

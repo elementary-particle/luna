@@ -4,6 +4,12 @@
 #include <cmath>
 #include <optional>
 #include <string_view>
+#if defined(__ANDROID__)
+#include <cerrno>
+#include <cstdlib>
+#include <locale.h>
+#include <string>
+#endif
 
 namespace luna::backend {
 
@@ -41,8 +47,25 @@ template <class Path> std::optional<Path> ParseSvgPath(std::string_view data) {
       if (exponent == pos) return false;
     }
     if (data[start] == '+') ++start;
+#if defined(__ANDROID__)
+    // NDK libc++ has no floating-point from_chars. Keep SVG numbers
+    // independent of the process locale, and never read past the string view.
+    struct NumericLocale {
+      locale_t value = newlocale(LC_NUMERIC_MASK, "C", nullptr);
+      ~NumericLocale() { if (value) freelocale(value); }
+    };
+    static const NumericLocale numeric_locale;
+    if (!numeric_locale.value) return false;
+    const std::string token(data.substr(start, pos - start));
+    char *end = nullptr;
+    errno = 0;
+    value = strtod_l(token.c_str(), &end, numeric_locale.value);
+    return end == token.c_str() + token.size() && std::isfinite(value) &&
+        !(errno == ERANGE && value == 0);
+#else
     auto result = std::from_chars(data.data() + start, data.data() + pos, value);
     return result.ec == std::errc{} && result.ptr == data.data() + pos && std::isfinite(value);
+#endif
   };
   Path path;
   double x = 0, y = 0, sx = 0, sy = 0, cx = 0, cy = 0;

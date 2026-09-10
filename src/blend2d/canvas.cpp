@@ -104,7 +104,8 @@ ResolvedStyle ResolveStyle(const Shader &shader, const BLMatrix2D &transform) {
 ResolvedStyle ResolveLocalStyle(
     const Shader &shader, const BLMatrix2D &transform, BLPointI layer_origin) {
   BLMatrix2D local_transform(transform);
-  local_transform.translate(-layer_origin.x, -layer_origin.y);
+  // Layer origins are in surface pixels, independent of the shader's scale.
+  local_transform.post_translate(-layer_origin.x, -layer_origin.y);
   return ResolveStyle(shader, local_transform);
 }
 
@@ -426,8 +427,8 @@ void DrawRenderablePath(Canvas *canvas, const BLPath &user_path,
     return;
   }
 
-  const ResolvedStyle style =
-      ResolveStyle(paint.shader, Current(canvas).transform);
+  const ResolvedStyle style = ResolveLocalStyle(
+      paint.shader, Current(canvas).transform, Current(canvas).layer_origin);
   auto mask = RasterizePathToMask(
       Current(canvas), device_path, fill_rule, canvas->thread_count_);
   if (mask.has_value()) {

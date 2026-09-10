@@ -200,6 +200,18 @@ void Mixer::BindLua(lua_State *L) {
   lua_setfield(L, -2, "track_playing");
 
   lua_pushlightuserdata(L, this);
+  lua_pushcclosure(L, &L_TrackPause, 1);
+  lua_setfield(L, -2, "track_pause");
+
+  lua_pushlightuserdata(L, this);
+  lua_pushcclosure(L, &L_TrackResume, 1);
+  lua_setfield(L, -2, "track_resume");
+
+  lua_pushlightuserdata(L, this);
+  lua_pushcclosure(L, &L_TrackPaused, 1);
+  lua_setfield(L, -2, "track_paused");
+
+  lua_pushlightuserdata(L, this);
   lua_pushcclosure(L, &L_TrackStopEvent, 1);
   lua_setfield(L, -2, "track_stop_event");
 
@@ -429,6 +441,38 @@ int Mixer::L_TrackPlaying(lua_State *L) {
 
   TrackState &track_state = it->second;
   lua_pushboolean(L, MIX_TrackPlaying(track_state.track));
+  return 1;
+}
+
+int Mixer::L_TrackPause(lua_State *L) {
+  auto *m = static_cast<Mixer *>(lua_touserdata(L, lua_upvalueindex(1)));
+  const auto id = static_cast<uint64_t>(luaL_checkinteger(L, 1));
+  auto it = m->audio_tracks_.find(id);
+  if (it == m->audio_tracks_.end())
+    return luaL_error(L, "track not found: %llu", (unsigned long long)id);
+  if (!MIX_PauseTrack(it->second.track))
+    return luaL_error(L, "MIX_PauseTrack failed: %s", SDL_GetError());
+  return 0;
+}
+
+int Mixer::L_TrackResume(lua_State *L) {
+  auto *m = static_cast<Mixer *>(lua_touserdata(L, lua_upvalueindex(1)));
+  const auto id = static_cast<uint64_t>(luaL_checkinteger(L, 1));
+  auto it = m->audio_tracks_.find(id);
+  if (it == m->audio_tracks_.end())
+    return luaL_error(L, "track not found: %llu", (unsigned long long)id);
+  if (!MIX_ResumeTrack(it->second.track))
+    return luaL_error(L, "MIX_ResumeTrack failed: %s", SDL_GetError());
+  return 0;
+}
+
+int Mixer::L_TrackPaused(lua_State *L) {
+  auto *m = static_cast<Mixer *>(lua_touserdata(L, lua_upvalueindex(1)));
+  const auto id = static_cast<uint64_t>(luaL_checkinteger(L, 1));
+  auto it = m->audio_tracks_.find(id);
+  if (it == m->audio_tracks_.end())
+    return luaL_error(L, "track not found: %llu", (unsigned long long)id);
+  lua_pushboolean(L, MIX_TrackPaused(it->second.track));
   return 1;
 }
 

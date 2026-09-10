@@ -7,7 +7,6 @@
 #include <cstdint>
 #include <deque>
 #include <memory>
-#include <stop_token>
 #include <string>
 #include <thread>
 #include <utility>
@@ -81,10 +80,10 @@ private:
   std::mutex jobs_mu_;
   std::condition_variable_any jobs_cv_;
   std::deque<CompletedJob> jobs_;
-  std::vector<std::jthread> workers_;
+  std::vector<std::thread> workers_;
   bool shutting_down_ = false;
 
-  void WorkerMain(std::stop_token stop_token, int i);
+  void WorkerMain(int i);
 };
 
 } // namespace luna

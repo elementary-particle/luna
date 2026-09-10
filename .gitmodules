@@ -6,4 +6,4 @@
 	url = https://github.com/asmjit/asmjit.git
 [submodule "vendor/blend2d"]
 	path = vendor/blend2d
-	url = https://github.com/blend2d/blend2d.git
+	url = https://github.com/elementary-particle/blend2d.git

@@ -5,7 +5,9 @@
 #include <SDL3/SDL_mouse.h>
 #include <SDL3/SDL_scancode.h>
 
+#include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <cstring>
 #include <memory>
 #include <string>
@@ -189,6 +191,45 @@ void TestQuitAndMouseEvents() {
   lua_pop(L.get(), 2);
 }
 
+void TestTouchViewportMapping() {
+  luna::test::HeadlessRenderer renderer;
+  auto L = MakeLuaWithInput(&renderer);
+  assert(renderer.SetWindowSize(720, 1280));
+  // Portrait letterboxing, landscape pillarboxing, high DPI, and an exact fit.
+  for (auto size : {std::pair{1080, 2340}, std::pair{2340, 1080},
+           std::pair{2160, 4680}, std::pair{1440, 2560}}) {
+    renderer.SetPixelSize(size.first, size.second);
+    const double scale = std::min(size.first / 720.0, size.second / 1280.0);
+    const double left = (size.first - 720 * scale) / 2;
+    const double top = (size.second - 1280 * scale) / 2;
+    for (auto type : {SDL_EVENT_FINGER_DOWN, SDL_EVENT_FINGER_MOTION,
+             SDL_EVENT_FINGER_UP, SDL_EVENT_FINGER_CANCELED}) {
+      for (auto point : {std::pair{180.0, 250.0}, std::pair{540.0, 1030.0},
+               std::pair{-10.0, -20.0}, std::pair{730.0, 1300.0}}) {
+        SDL_Event touch{};
+        touch.type = type;
+        touch.tfinger.x = (left + point.first * scale) / size.first;
+        touch.tfinger.y = (top + point.second * scale) / size.second;
+        touch.tfinger.dx = 0.125f;
+        touch.tfinger.dy = -0.25f;
+        renderer.InjectEvent(touch);
+        PollInput(L.get());
+        lua_rawgeti(L.get(), -1, 1);
+        assert(std::abs(FieldNumber(L.get(), -1, "x") - point.first) < 0.001);
+        assert(std::abs(FieldNumber(L.get(), -1, "y") - point.second) < 0.001);
+        assert(FieldBool(L.get(), -1, "in_bounds") ==
+            (point.first >= 0 && point.first <= 720 && point.second >= 0 && point.second <= 1280));
+        assert(FieldNumber(L.get(), -1, "normalized_x") == touch.tfinger.x);
+        assert(FieldNumber(L.get(), -1, "normalized_y") == touch.tfinger.y);
+        // Preserve SDL's normalized relative-motion API.
+        assert(FieldNumber(L.get(), -1, "dx") == 0.125);
+        assert(FieldNumber(L.get(), -1, "dy") == -0.25);
+        lua_pop(L.get(), 2);
+      }
+    }
+  }
+}
+
 void TestLogicalSizeAndPolling() {
   luna::test::HeadlessRenderer renderer;
   auto L = MakeLuaWithInput(&renderer);
@@ -224,5 +265,6 @@ int main() {
   TestPlayerNavigationKeys();
   TestQuitAndMouseEvents();
   TestLogicalSizeAndPolling();
+  TestTouchViewportMapping();
   return 0;
 }

@@ -6,7 +6,7 @@ The `luna` module currently exposes helpers in a few main areas:
 - Rendering: `make_canvas`, `window`
 - Input: `input.poll_events`, keyboard state/text input helpers, mouse state/capture helpers, touch device/finger queries, and SDL3 gamepad state/rumble/LED/sensor helpers
 - Assets: `assets:image`, `assets:font`, `assets:audio`; futures with `await`, `poll`, `result`, `event`
-- Audio: `audio.track_create`, `audio.track_destroy`, `audio.track_set`, `audio.track_play`, `audio.track_stop`, `audio.track_playing`, `audio.track_stop_event`, `audio.track_set_gain`, `audio.set_mixer_gain`
+- Audio: `audio.track_create`, `audio.track_destroy`, `audio.track_set`, `audio.track_play`, `audio.track_stop`, `audio.track_playing`, `audio.track_pause`, `audio.track_resume`, `audio.track_paused`, `audio.track_stop_event`, `audio.track_set_gain`, `audio.set_mixer_gain`
 - Files: `fs.game`, `fs.user`, `fs.cache`; independent `json.encode` / `json.decode`
 - Profiling: `tracy.begin_zone`, `tracy.end_zone` when Tracy is compiled in
 
@@ -64,3 +64,40 @@ nonzero process exit status.
 
 - Graphics initialization is deferred until the first frame, so Vulkan-related failures may appear when the main loop begins rather than at process startup.
 - The engine uses a small worker pool to complete background asset-loading jobs.
+
+### Touch coordinates
+
+Finger event `x` and `y` use logical canvas coordinates, with the renderer's
+scale and letterbox/pillarbox offsets removed. Touches in the bars are not
+clamped: `in_bounds` is false and coordinates may lie outside the canvas.
+`raw_x`/`raw_y` use window coordinates. `normalized_x`/`normalized_y` and touch
+`dx`/`dy` retain SDL's normalized window units. The `touch_fingers` state query
+also returns normalized window positions.
+
+## Track playback controls
+
+```lua
+luna.audio.track_play(track, { loops = -1, fade_in_ms = 200 })
+luna.audio.track_pause(track)
+assert(luna.audio.track_paused(track))
+luna.audio.track_resume(track)
+luna.audio.track_stop(track, 200) -- optional fade-out milliseconds
+```
+
+`loops = 0` plays once (default); `-1` loops indefinitely. A positive count is
+additional repeats. `track_pause` and `track_resume` preserve position and are
+safe to repeat. Pausing a stopped track or resuming an unpaused track is a no-op.
+These calls, and `track_paused`, raise an argument error for unknown track IDs,
+consistent with the existing track APIs.
+
+`track_playing` is **false while paused**. Pausing does not signal
+`track_stop_event`; resuming is different from calling `track_play` again.
+A menu should pause both the application's presentation clock and its tracks,
+and suspend completion polling while paused. Otherwise a check such as
+`not track_playing(track)` can incorrectly interpret pause as completion.
+The game owns which tracks belong to a paused session; there is no implicit
+mixer-wide pause when a Lua coroutine waits.
+
+Normal `not_found` filesystem results (for example an empty slot on first
+launch) are logged at debug level. The future still returns the same typed
+error; this does not suppress it or convert failure into success.

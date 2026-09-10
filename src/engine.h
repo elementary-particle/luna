@@ -64,6 +64,7 @@ class Engine {
 public:
   explicit Engine(std::filesystem::path root = std::filesystem::current_path(),
       std::string game_id = "");
+  explicit Engine(std::shared_ptr<file::FileSource> source, std::string game_id = "");
   ~Engine();
 
   bool Init();

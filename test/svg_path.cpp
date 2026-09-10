@@ -26,6 +26,13 @@ int main() {
   assert((p->commands[6].values == std::vector<double>{0,0,2,3}));
   p = ParseSvgPath<Path>("M+.5-.2 a10 20 90 011e2,2e1");
   assert(p && p->commands[1].values[5] == 100.5);
+  // Parsing must stay inside a non-null-terminated view and reject range errors.
+  const std::string_view bounded = "M1 2345";
+  p = ParseSvgPath<Path>(bounded.substr(0, 4));
+  assert(p && p->commands[0].values[1] == 2);
+  assert(!ParseSvgPath<Path>("M1e-999 0"));
+  p = ParseSvgPath<Path>("M1e-310 0");
+  assert(p && p->commands[0].values[0] > 0);
   for (auto text : {"", "M0 0Z", "M1. 2. L.1.2", "M0 0H1 2V3 4", "M0 0A0 0 0 0 0 1 1"})
     assert(ParseSvgPath<Path>(text));
   for (auto text : {"L0 0", "M", "M0", "M,0 0", "M0 0,", "M0 0,,1 2", "M0 0Z1 2", "M0 0X1", "Mnan 0", "M1e999 0", "M1e 0", "M0 0 A-1 2 0 0 0 3 4", "M0 0 A1 2 0 2 0 3 4"})

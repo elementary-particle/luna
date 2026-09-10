@@ -1,0 +1,14 @@
+diff --git a/src/audio/aaudio/SDL_aaudio.c b/src/audio/aaudio/SDL_aaudio.c
+--- a/src/audio/aaudio/SDL_aaudio.c
++++ b/src/audio/aaudio/SDL_aaudio.c
+@@ -496,6 +496,10 @@ static bool ResumeOneDevice(SDL_AudioDevice *device, void *userdata)
+             if (res != AAUDIO_OK) {
+                 LOGI("SDL Failed AAudioStream_requestStart %d", res);
+                 SDL_SetError("%s : %s", SDL_FUNCTION, ctx.AAudio_convertResultToText(res));
++                // A failed restart may not invoke AAudio's error callback.
++                // Wake the audio worker so it can recover the stream (or
++                // disconnect the device and continue with silent processing).
++                AAUDIO_errorCallback(hidden->stream, device, res);
+             }
+         }
+     }

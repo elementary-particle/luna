@@ -1,0 +1,21 @@
+{
+  "name": "luna-android-skia",
+  "version-string": "0.1",
+  "builtin-baseline": "4b77da7fed37817f124936239197833469f1b9a8",
+  "dependencies": [
+    {
+      "name": "skia",
+      "default-features": false,
+      "features": [
+        "vulkan",
+        "graphite",
+        "freetype",
+        "harfbuzz",
+        "jpeg",
+        "png",
+        "webp"
+      ]
+    },
+    "vulkan-memory-allocator"
+  ]
+}
