@@ -3,6 +3,7 @@
 #include <atomic>
 #include <cassert>
 #include <stdexcept>
+#include <thread>
 
 namespace {
 class Job final : public luna::AsyncJob {
@@ -24,11 +25,17 @@ int main() {
   std::atomic<int> count{0};
   luna::WorkerPool pool;
   // Shutdown drains queued work and joins workers; exceptions become completions.
-  pool.Start();
+  const auto owner = std::this_thread::get_id();
+  std::atomic<int> exits{0};
+  pool.Start([&] {
+    assert(std::this_thread::get_id() != owner);
+    ++exits;
+  });
   for (int i = 0; i < 64; ++i) {
     pool.EnqueueJob(std::make_unique<Job>(count, i == 0));
   }
   pool.Shutdown();
+  assert(exits > 0);
   assert(count == 64);
   auto completed = pool.DrainCompletions();
   assert(completed.size() == 64);

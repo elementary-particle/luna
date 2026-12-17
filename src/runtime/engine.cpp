@@ -5,6 +5,7 @@
 #include <memory>
 #include <utility>
 
+#include <SDL3/SDL_thread.h>
 #include <tracy/Tracy.hpp>
 #include <tracy/TracyLua.hpp>
 
@@ -53,7 +54,8 @@ bool Engine::Init() {
   }
   input_.RefreshGamepads();
   worker_pool_.on_completion = [this] { host_.Wake(); };
-  worker_pool_.Start();
+  // SDL cannot release its thread-local error buffers on std::thread exit.
+  worker_pool_.Start(SDL_CleanupTLS);
   log::Debug("engine", "worker pool started");
 
   if (!renderer_->Init(host_.window())) {

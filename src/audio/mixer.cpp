@@ -2,6 +2,7 @@
 
 #include <SDL3/SDL_iostream.h>
 
+#include <memory>
 #include <mutex>
 
 #include <fmt/format.h>
@@ -259,14 +260,17 @@ void Mixer::LoadAudioJob::Run() {
   status_ = input_.Open(&source_->stream);
   if (!status_)
     return;
-  SDL_IOStream *io = OpenAudioIO(source_);
+  // Keep ownership during probing. SDL_mixer can reject an invalid format
+  // before it has a decoder to close the input stream.
+  std::unique_ptr<SDL_IOStream, decltype(&SDL_CloseIO)> io(
+      OpenAudioIO(source_), SDL_CloseIO);
   if (!io) {
     Fail(SDL_GetError());
     return;
   }
   if (stream_) {
     // Validate the format without retaining a full compressed/PCM copy.
-    auto *decoder = MIX_CreateAudioDecoder_IO(io, true, 0);
+    auto *decoder = MIX_CreateAudioDecoder_IO(io.get(), false, 0);
     if (decoder)
       MIX_DestroyAudioDecoder(decoder);
     else
@@ -274,7 +278,7 @@ void Mixer::LoadAudioJob::Run() {
           fmt::format(
               "invalid streamed audio '{}': {}", path_, SDL_GetError()));
   } else {
-    audio_ = MIX_LoadAudio_IO(mixer_, io, predecode_, true);
+    audio_ = MIX_LoadAudio_IO(mixer_, io.get(), predecode_, false);
     if (!audio_)
       DecodeError(path_,
           fmt::format(

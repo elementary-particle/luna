@@ -9,11 +9,15 @@ namespace luna {
 
 WorkerPool::~WorkerPool() { Shutdown(); }
 
-void WorkerPool::Start() {
+void WorkerPool::Start(std::function<void()> on_worker_exit) {
   if (workers_.empty()) {
     shutting_down_ = false;
     for (int i = 0; i < WORKER_COUNT; ++i) {
-      workers_.emplace_back([this, i] { WorkerMain(i); });
+      workers_.emplace_back([this, i, on_worker_exit] {
+        WorkerMain(i);
+        if (on_worker_exit)
+          on_worker_exit();
+      });
     }
   }
 }
