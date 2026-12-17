@@ -67,6 +67,21 @@ jobs:
       - name: Build
         run: cmake --build build --config Release
 
+      - name: Run regression tests
+        run: ctest --test-dir build -C Release --output-on-failure --no-tests=error --output-junit test-results.xml
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tests-linux
+          path: |
+            build/test-results.xml
+            build/Testing/Temporary/LastTest.log
+            build/test-work/**/stdout.log
+            build/test-work/**/stderr.log
+          if-no-files-found: ignore
+
       - name: Upload executable
         uses: actions/upload-artifact@v4
         with:

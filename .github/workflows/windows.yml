@@ -14,20 +14,14 @@ env:
 
 jobs:
   build-windows:
-    runs-on: windows-2025-vs2026
+    runs-on: windows-latest
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
           submodules: recursive
-
-      - name: Set up MSVC environment
-        uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: amd64
-          vsversion: "18.0"
 
       - name: Set up vcpkg
         shell: bash
@@ -42,27 +36,52 @@ jobs:
           $env:VCPKG_ROOT = $env:LUNA_VCPKG_ROOT
           & "$env:LUNA_VCPKG_ROOT\bootstrap-vcpkg.bat"
 
-      - name: Cache vcpkg state
-        uses: actions/cache@v4
+      - name: Cache vcpkg downloads and binary packages
+        uses: actions/cache@v5
         with:
           path: |
             ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
             ${{ env.LUNA_VCPKG_ROOT }}/downloads
-            ${{ github.workspace }}/build/vcpkg_installed
-          key: ${{ runner.os }}-vcpkg-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'vcpkg-ports/**', 'vcpkg-triplets/**') }}
+          key: ${{ runner.os }}-vcpkg-clangcl-${{ hashFiles('CMakePresets.json', 'vcpkg.json', 'vcpkg-configuration.json', 'vcpkg-ports/**', 'vcpkg-triplets/**') }}
           restore-keys: |
-            ${{ runner.os }}-vcpkg-
+            ${{ runner.os }}-vcpkg-clangcl-
 
-      - name: Configure
+      - name: Configure and build with the latest Visual Studio and bundled ClangCL
+        shell: pwsh
         run: |
-          $env:VCPKG_ROOT = $env:LUNA_VCPKG_ROOT
-          cmake --preset vcpkg-x64-windows -DCMAKE_BUILD_TYPE=Release
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products '*' -version '[18.0,)' `
+            -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 Microsoft.VisualStudio.Component.VC.Llvm.Clang `
+            -property installationPath
+          if (-not $vs) { throw 'Visual Studio 2026 or newer with x64 C++ tools and Clang is required.' }
+          & "$vs\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
 
-      - name: Build
-        run: cmake --build build --config Release
+          $env:VCPKG_ROOT = $env:LUNA_VCPKG_ROOT
+          $env:VCPKG_VISUAL_STUDIO_PATH = $vs
+          $env:LLVMInstallDir = "$vs\VC\Tools\Llvm\x64"
+          $env:PATH = "$env:LLVMInstallDir\bin;$env:PATH"
+          & "$env:LLVMInstallDir\bin\clang-cl.exe" --version
+
+          cmake --preset vcpkg-x64-windows && cmake --build build --target luna luna_pack luna_tests
+
+      - name: Run regression tests
+        run: ctest --test-dir build -C Release --output-on-failure --no-tests=error --output-junit test-results.xml
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: tests-windows
+          path: |
+            build/test-results.xml
+            build/Testing/Temporary/LastTest.log
+            build/test-work/**/stdout.log
+            build/test-work/**/stderr.log
+          if-no-files-found: ignore
 
       - name: Upload executable
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: luna-windows
           path: build/luna.exe
+          if-no-files-found: error
