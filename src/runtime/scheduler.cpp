@@ -238,7 +238,7 @@ int Scheduler::L_Wait(lua_State *L) {
     for (int index = 1; index <= arg_count; ++index) {
       auto &link = task->waits[index - 1];
       link.task = task;
-      link.event = static_cast<LEvent *>(lua_touserdata(L, index))->state;
+      link.event = lua::UserdataPointer<LEvent>(lua_touserdata(L, index))->state;
       link.index = index;
       link.next_task = link.event->waiters_head;
       if (link.next_task) {

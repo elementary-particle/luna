@@ -3,6 +3,7 @@
 #include <cassert>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <memory>
 
 namespace {
@@ -22,6 +23,37 @@ LuaState NewState() {
   return LuaState(L);
 }
 
+// Exercise the stricter alignment needed by Android filesystem callbacks
+// even on hosts whose std::function only requires pointer alignment.
+struct alignas(64) AlignedHandle {
+  static constexpr const char *MT = "test.AlignedHandle";
+  int *destroyed;
+  ~AlignedHandle() { ++*destroyed; }
+};
+
+void CheckUserdataAlignment() {
+  int destroyed = 0;
+  auto owner = NewState();
+  lua_State *L = owner.get();
+  lua::NewType<AlignedHandle>(L);
+  lua_pop(L, 1);
+  for (int i = 0; i < 32; ++i) {
+    auto *handle = lua::New<AlignedHandle>(L, &destroyed);
+    const auto raw = reinterpret_cast<uintptr_t>(lua_touserdata(L, -1));
+    const auto address = reinterpret_cast<uintptr_t>(handle);
+    assert(address % alignof(AlignedHandle) == 0);
+    assert(address >= raw && address + sizeof(*handle) <= raw + lua_objlen(L, -1));
+    assert(lua::Check<AlignedHandle>(L, -1) == handle);
+    assert(lua::Test<AlignedHandle>(L, -1) == handle);
+    lua_pop(L, 1);
+  }
+  lua_pushnil(L);
+  assert(!lua::Test<AlignedHandle>(L, -1));
+  lua_pop(L, 1);
+  lua_gc(L, LUA_GCCOLLECT, 0);
+  assert(destroyed == 32);
+}
+
 double ElapsedMs(std::chrono::steady_clock::time_point started) {
   return std::chrono::duration<double, std::milli>(
       std::chrono::steady_clock::now() - started).count();
@@ -29,6 +61,8 @@ double ElapsedMs(std::chrono::steady_clock::time_point started) {
 }
 
 int main() {
+  CheckUserdataAlignment();
+
   // Native debt is no longer clamped to 64 MiB, so scheduling can see the
   // full amount produced by several large image uploads.
   {

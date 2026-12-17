@@ -11,6 +11,7 @@ extern "C" {
 #include <chrono>
 #include <cstddef>
 #include <functional>
+#include <memory>
 #include <utility>
 
 namespace lua {
@@ -63,16 +64,38 @@ inline double StepNativeGC(lua_State *L, double budget_ms) {
   return pending;
 }
 
+// LuaJIT userdata can be only pointer-aligned. Android libc++ callbacks and
+// filesystem handles containing them can require 16-byte alignment. Reserve
+// padding only for stricter types and recover the same address on every access.
+template <typename T>
+inline constexpr size_t UserdataSize =
+    sizeof(T) + (alignof(T) > alignof(void *) ? alignof(T) - 1 : 0);
+
+template <typename T> T *UserdataPointer(void *raw) {
+  if constexpr (alignof(T) > alignof(void *)) {
+    if (!raw)
+      return nullptr;
+    size_t space = UserdataSize<T>;
+    raw = std::align(alignof(T), sizeof(T), raw, space);
+  }
+  return static_cast<T *>(raw);
+}
+
+template <typename T, typename... Args>
+T *NewUserdata(lua_State *L, Args &&...args) {
+  void *raw = lua_newuserdata(L, UserdataSize<T>);
+  return std::construct_at(UserdataPointer<T>(raw), std::forward<Args>(args)...);
+}
+
+using Function = std::function<int(lua_State *)>;
+
 inline int DestroyFunction(lua_State *L) {
-  auto *f = static_cast<std::function<int(lua_State *)> *>(lua_touserdata(L, 1));
-  f->~function();
+  std::destroy_at(UserdataPointer<Function>(lua_touserdata(L, 1)));
   return 0;
 }
 
-inline void PushFunction(lua_State *L, std::function<int(lua_State *)> &&v) {
-  void *ud = lua_newuserdata(L, sizeof(v));
-  auto f = new (ud) std::function<int(lua_State *)>;
-  *f = std::move(v);
+inline void PushFunction(lua_State *L, Function &&v) {
+  NewUserdata<Function>(L, std::move(v));
 
   if (luaL_newmetatable(L, "luna.std_function")) {
     lua_pushcfunction(L, &DestroyFunction);
@@ -83,7 +106,7 @@ inline void PushFunction(lua_State *L, std::function<int(lua_State *)> &&v) {
   lua_pushcclosure(
       L,
       [](lua_State *L) {
-        auto *f = static_cast<std::function<int(lua_State *)> *>(
+        auto *f = UserdataPointer<Function>(
             lua_touserdata(L, lua_upvalueindex(1)));
         return (*f)(L);
       },
@@ -91,17 +114,16 @@ inline void PushFunction(lua_State *L, std::function<int(lua_State *)> &&v) {
 }
 
 template <typename T> T *Test(lua_State *L, int i) {
-  return static_cast<T *>(luaL_testudata(L, i, T::MT));
+  return UserdataPointer<T>(luaL_testudata(L, i, T::MT));
 }
 
 template <typename T> T *Check(lua_State *L, int i) {
-  return static_cast<T *>(luaL_checkudata(L, i, T::MT));
+  return UserdataPointer<T>(luaL_checkudata(L, i, T::MT));
 }
 
 template <typename T, typename... Args>
 T *New(lua_State *L, Args &&...args) {
-  void *raw = lua_newuserdata(L, sizeof(T));
-  T *p = new (raw) T(std::forward<Args>(args)...);
+  T *p = NewUserdata<T>(L, std::forward<Args>(args)...);
   luaL_getmetatable(L, T::MT);
   lua_setmetatable(L, -2);
   return p;
