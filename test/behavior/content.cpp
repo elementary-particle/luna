@@ -69,6 +69,10 @@ void CheckStorage() {
   {
     luna::GameStorage game(root.string(), storage);
     assert(game.Entry() == "start.lua");
+    // An explicitly supplied storage directory is already game-specific.
+    assert(std::filesystem::equivalent(
+        game.UserRoot(), temp.path() / "storage/user"));
+    assert(std::filesystem::is_directory(temp.path() / "storage/cache"));
     assert(game.Game().Write("start.lua", {}).code() ==
         FileStatusCode::kPermissionDenied);
     assert(
@@ -89,6 +93,14 @@ void CheckStorage() {
   assert(ref.Map(&mapped));
   assert(std::string_view(reinterpret_cast<const char *>(mapped.data()),
              mapped.size()) == "mounted");
+
+  for (const char *id : {".", "..", "a/b", "a\\b", "../other", "a:b"}) {
+    try {
+      luna::GameStorage invalid(root.string(), storage, id);
+      assert(false && "game ID must be a single safe directory component");
+    } catch (const std::invalid_argument &) {
+    }
+  }
 }
 
 } // namespace

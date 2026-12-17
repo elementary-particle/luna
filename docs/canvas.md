@@ -116,7 +116,7 @@ preview:clear(0)
 preview:draw_canvas(canvas, 0, 0, 160, 90)
 local image = preview:snapshot()
 local png = assert(image:encode("png"))
-assert(luna.await(luna.fs.cache:write("org.example.hello/preview.png", png)))
+assert(luna.await(luna.fs.cache:write("preview.png", png)))
 ```
 
 `dest:draw_canvas(source, x, y, w, h)` draws a different offscreen canvas

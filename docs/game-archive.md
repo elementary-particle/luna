@@ -58,8 +58,9 @@ the desktop storage ID for one launch. Keep the same ID across releases if
 players should keep their progress.
 
 The [Android launcher](../android/README.md) lists bundles with a root
-`game.json`. On Android, use [game-specific save paths](fs-assets.md#load-and-update-a-save)
-because the launcher currently shares writable directories between games.
+`game.json`. It uses the manifest ID for [saves and cache](../android/README.md#save-files)
+whether the bundle is linked, imported or opened from external storage.
+Give unrelated games different IDs even if their bundle names differ.
 
 ## Split resources into a companion
 

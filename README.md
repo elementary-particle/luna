@@ -27,8 +27,8 @@ shows where the animation, scaling and input live.
 ## Make a game
 
 Create a directory called `hello` at the repository root. Save this as
-`hello/game.json`. Give your own game a unique ID for desktop saves. On
-Android, also use a [game-specific save path](android/README.md#save-files).
+`hello/game.json`. Give your game a unique, stable [ID](docs/game-archive.md#gamejson).
+Luna uses it to select the game's save and cache directories.
 
 ```json
 {

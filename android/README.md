@@ -71,12 +71,25 @@ the app-specific external directory. Keep another copy of the game.
 
 ### Save files
 
-**Known limitation** — The launcher currently shares `files/user` and
-`files/cache` across games. Different manifest IDs alone cannot prevent a
-collision. Use a unique directory such as `org.example.hello/progress.json`
-for each game's [saves and caches](../docs/fs-assets.md#load-and-update-a-save).
-Keep a stable `id` for desktop users. Switching between linked and imported
-copies leaves the writable directories unchanged.
+Luna uses the `id` in [game.json](../docs/game-archive.md#gamejson) to
+select two app-private directories. A game can [save progress](../docs/fs-assets.md#load-and-update-a-save)
+using a simple relative filename such as `progress.json`.
+
+| Lua root | Path under the app's data directory | Contents |
+| --- | --- | --- |
+| `luna.fs.user` | `files/luna/<id>/` | Saves and settings |
+| `luna.fs.cache` | `cache/luna/<id>/` | Disposable files Android can clear |
+
+Keep the ID stable across updates. Moving or renaming the bundle, or
+switching between linked and imported copies, keeps the same storage.
+Changing the ID selects different directories.
+
+**Upgrading from shared storage.** Older builds wrote to `files/user/` and
+`files/cache/`. Those files remain in place. They carry no reliable owner
+ID, so Luna leaves them out of the new directories. A game may start with
+an empty save slot after the upgrade. If recovering a known save, copy only
+that game's files into `files/luna/<id>/`, preserving the relative paths
+the game reads. Keep the originals until you verify the recovered save.
 
 Only run trusted games. Linking or importing controls how bundles are opened.
 It does not sandbox Lua code.
@@ -168,6 +181,40 @@ ownership. See [desktop testing](../docs/testing.md) for shared engine tests.
   both launches can read the same resource. Unlink and confirm the imported
   copy still launches.
 
+#### Storage isolation
+
+On a test device with a debug APK, package [the same script](test/storage.lua)
+twice with different IDs. From the repository root, run the following.
+
+```sh
+work=$(mktemp -d)
+mkdir "$work/game"
+cp android/test/storage.lua "$work/game/main.lua"
+for id in storage-a storage-b; do
+  printf '{"id":"%s"}\n' "$id" > "$work/game/game.json"
+  ./build/luna_pack create "$work/game" "$work/$id.luna"
+  adb push "$work/$id.luna" /sdcard/Android/data/org.luna.runtime/files/games/
+done
+```
+
+Refresh the library. Play A, then B, then A again. Each game returns to the
+launcher after writing `identity.json` to both roots. Inspect the four records.
+
+```sh
+for base in files cache; do
+  for id in storage-a storage-b; do
+    adb shell run-as org.luna.runtime cat "$base/luna/$id/identity.json"
+    echo
+  done
+done
+```
+
+On a fresh run, both A records should have two visits and both B records
+one. Each record must match its game ID and root. Clearing the app cache
+should leave both saves intact.
+
+#### Event loop
+
 For the [event-loop check](test/event_loop/main.lua), run these commands
 from the repository root. Use a fresh output filename.
 
@@ -180,7 +227,7 @@ Refresh the library, play `event-loop.luna` and leave it untouched for about
 15 seconds. On a debug build, read its report.
 
 ```sh
-adb shell run-as org.luna.runtime cat files/user/event-report.json
+adb shell run-as org.luna.runtime cat files/luna/event-loop-test/event-report.json
 ```
 
 Check that `idle_begin` equals `idle_end`, `offscreen_pass` is true and

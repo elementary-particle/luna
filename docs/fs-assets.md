@@ -9,10 +9,10 @@ calls whether it runs from a directory or a [bundle](game-archive.md).
 | `luna.fs.user` | Saves and settings that must survive a restart | Read and write |
 | `luna.fs.cache` | Previews and other data you can regenerate | Read and write |
 
-**Keep saves separate.** Desktop storage uses the [game ID](game-archive.md#gamejson).
-The Android launcher shares its private `files/user` and `files/cache`
-directories across games. Give files a game-specific prefix on both platforms,
-as in the example below. Luna does not automatically evict cache files.
+Luna selects both writable roots by [game ID](game-archive.md#gamejson).
+Two games with different IDs can each write `progress.json` without a path
+prefix. Copies of a game with the same ID share their data. On [Android](../android/README.md#save-files),
+the system can evict cache files. Keep irreplaceable data in `luna.fs.user`.
 
 ## Load and update a save
 
@@ -25,7 +25,7 @@ local luna = require("luna")
 
 luna.start(function()
   local user = luna.fs.user
-  local path = "org.example.hello/progress.json"
+  local path = "progress.json"
   local bytes, read_error = luna.await(user:read(path))
   local state
 

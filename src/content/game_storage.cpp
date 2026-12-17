@@ -1,6 +1,10 @@
 #include "content/game_storage.h"
 
+#if defined(__ANDROID__)
+#include <SDL3/SDL_system.h>
+#else
 #include <SDL3/SDL_filesystem.h>
+#endif
 #include <stdexcept>
 
 #include "content/asset_input.h"
@@ -63,6 +67,33 @@ GameManifest ReadManifest(file::FileSource &source) {
   return ParseGameManifest(
       {bytes.empty() ? "" : reinterpret_cast<const char *>(bytes.data()),
           bytes.size()});
+}
+
+struct StoragePaths {
+  std::string user;
+  std::string cache;
+};
+
+StoragePaths ResolveStoragePaths(std::string root, const std::string &game_id) {
+  if (root.empty()) {
+#if defined(__ANDROID__)
+    // SDL_GetPrefPath ignores the game ID on Android. Scope both app-private
+    // directories by the validated ID, independently of the bundle location.
+    const char *files = SDL_GetAndroidInternalStoragePath();
+    const char *cache = SDL_GetAndroidCachePath();
+    if (!files || !*files || !cache || !*cache)
+      throw std::runtime_error("cannot locate Android application storage");
+    const auto suffix = "/luna/" + game_id;
+    return {files + suffix, cache + suffix};
+#else
+    std::unique_ptr<char, decltype(&SDL_free)> pref(
+        SDL_GetPrefPath("luna", game_id.c_str()), SDL_free);
+    if (!pref)
+      throw std::runtime_error("cannot locate application storage");
+    root = pref.get();
+#endif
+  }
+  return {root + "/user", root + "/cache"};
 }
 
 void MountContent(file::Vfs &game, const GameMount &mount,
@@ -174,15 +205,9 @@ void GameStorage::Initialize(const std::shared_ptr<file::FileSource> &source,
       game_id == "." || game_id == "..")
     throw std::invalid_argument(
         "game id must contain only letters, digits, '.', '-' or '_'");
-  if (storage_root.empty()) {
-    char *pref = SDL_GetPrefPath("luna", game_id.c_str());
-    if (!pref)
-      throw std::runtime_error("cannot locate application storage");
-    storage_root = pref;
-    SDL_free(pref);
-  }
-  user_root_ = storage_root + "/user";
-  cache_root_ = storage_root + "/cache";
+  auto paths = ResolveStoragePaths(std::move(storage_root), game_id);
+  user_root_ = std::move(paths.user);
+  cache_root_ = std::move(paths.cache);
   RequireStatus(file::NativeCreateDirectories(user_root_));
   RequireStatus(file::NativeCreateDirectories(cache_root_));
   RequireStatus(file::OpenNativeFileSource(user_root_, {}, &user_));

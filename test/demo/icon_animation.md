@@ -42,7 +42,7 @@ local scene = icon.new(canvas)
 canvas:clear(0x00000000)
 scene.draw(canvas, scene.duration)
 local png = assert(canvas:snapshot():encode("png"))
-assert(luna.await(luna.fs.cache:write("org.example.hello/icon.png", png)))
+assert(luna.await(luna.fs.cache:write("icon.png", png)))
 ```
 
 Use `scene.duration / 2` for the midpoint. Clear the canvas before each
