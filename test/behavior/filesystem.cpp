@@ -6,6 +6,7 @@
 #include "temp_directory.h"
 
 #include <array>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <stdexcept>
@@ -17,8 +18,19 @@ void Require(bool condition, const std::string &message) {
     throw std::runtime_error(message);
 }
 void Run(lua_State *L, const char *script) {
-  if (luaL_dostring(L, script) != LUA_OK)
-    throw std::runtime_error(lua_tostring(L, -1));
+  if (luaL_dostring(L, script) == LUA_OK)
+    return;
+  // assert(fs:...) can propagate a structured file error instead of a string.
+  if (lua_istable(L, -1)) {
+    const int error = lua_gettop(L);
+    for (const char *key : {"operation", "path", "message", "native_code"})
+      lua_getfield(L, error, key);
+    lua_pushfstring(L, "%s(%s) failed with %s (native error %d)",
+        lua_tostring(L, -4), lua_tostring(L, -3), lua_tostring(L, -2),
+        static_cast<int>(lua_tointeger(L, -1)));
+  }
+  const char *message = lua_tostring(L, -1);
+  throw std::runtime_error(message ? message : "unexpected Lua error");
 }
 void CheckFilesystem() {
   luna::test::TempDirectory temp;
@@ -87,9 +99,16 @@ void CheckFilesystem() {
     assert(value == nil and err.code == 'permission_denied')
     value, err = fs:read('missing')
     assert(value == nil and err.code == 'not_found')
+    local retained = assert(fs:read('copy'))
+    local reader = assert(fs:open('copy'))
     assert(fs:remove('copy'))
     value, err = fs:read('copy')
     assert(value == nil and err.code == 'not_found')
+    assert(fs:write('copy', 'new'))
+    assert(fs:read('copy'):string() == 'new')
+    assert(retained:string() == 'hello')
+    assert(reader:read(5):string() == 'hello')
+    assert(reader:close())
     value, err = fs:remove('nested') -- never recursive
     assert(value == nil and err)
     assert(luna.fs.cache:write('only-cache', 'disposable'))
@@ -224,6 +243,11 @@ void CheckPackageStartup() {
 }
 } // namespace
 int main() {
-  CheckFilesystem();
-  CheckPackageStartup();
+  try {
+    CheckFilesystem();
+    CheckPackageStartup();
+  } catch (const std::exception &error) {
+    std::fprintf(stderr, "Filesystem test failed: %s\n", error.what());
+    return 1;
+  }
 }

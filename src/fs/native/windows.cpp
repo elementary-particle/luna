@@ -37,6 +37,42 @@ FileStatus Win32Error(std::string operation, std::string path,
       std::move(path), std::move(message), static_cast<int64_t>(value));
 }
 
+// Readers share DELETE access. POSIX semantics let a name be replaced or
+// removed immediately while existing streams and mappings keep the old file.
+// Older Windows releases and some filesystems only accept the legacy classes.
+bool UnsupportedInfoClass(DWORD error) {
+  return error == ERROR_INVALID_PARAMETER || error == ERROR_NOT_SUPPORTED ||
+      error == ERROR_INVALID_FUNCTION;
+}
+
+bool ReplaceByHandle(HANDLE file, FILE_RENAME_INFO *rename, DWORD size) {
+#if defined(FILE_RENAME_FLAG_POSIX_SEMANTICS)
+  rename->Flags =
+      FILE_RENAME_FLAG_REPLACE_IF_EXISTS | FILE_RENAME_FLAG_POSIX_SEMANTICS;
+  if (SetFileInformationByHandle(file, FileRenameInfoEx, rename, size))
+    return true;
+  if (!UnsupportedInfoClass(GetLastError()))
+    return false;
+#endif
+  rename->ReplaceIfExists = TRUE;
+  return SetFileInformationByHandle(file, FileRenameInfo, rename, size);
+}
+
+bool RemoveByHandle(HANDLE file) {
+#if defined(FILE_DISPOSITION_FLAG_POSIX_SEMANTICS)
+  FILE_DISPOSITION_INFO_EX info{
+      FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS};
+  if (SetFileInformationByHandle(
+          file, FileDispositionInfoEx, &info, sizeof(info)))
+    return true;
+  if (!UnsupportedInfoClass(GetLastError()))
+    return false;
+#endif
+  FILE_DISPOSITION_INFO disposition{TRUE};
+  return SetFileInformationByHandle(
+      file, FileDispositionInfo, &disposition, sizeof(disposition));
+}
+
 std::wstring Utf8ToWide(std::string_view text) {
   if (text.empty()) {
     return {};
@@ -679,12 +715,11 @@ FileStatus NativeAtomicWriteUnderRoot(std::string_view root,
   const size_t length = destination.size() * sizeof(wchar_t);
   std::vector<std::byte> buffer(sizeof(FILE_RENAME_INFO) + length);
   auto *rename = reinterpret_cast<FILE_RENAME_INFO *>(buffer.data());
-  rename->ReplaceIfExists = TRUE;
   rename->RootDirectory = nullptr;
   rename->FileNameLength = static_cast<DWORD>(length);
   std::memcpy(rename->FileName, destination.data(), length);
-  if (!SetFileInformationByHandle(handle.get(), FileRenameInfo, rename,
-          static_cast<DWORD>(buffer.size()))) {
+  if (!ReplaceByHandle(
+          handle.get(), rename, static_cast<DWORD>(buffer.size()))) {
     auto error =
         Win32Error("write", normalized, "failed to replace destination");
     cleanup();
@@ -712,9 +747,7 @@ FileStatus NativeRemoveFileUnderRoot(
   if (info.kind != FileKind::kFile)
     return FileStatus::Error(
         FileStatusCode::kNotAFile, "remove", normalized, "not a regular file");
-  FILE_DISPOSITION_INFO disposition{TRUE};
-  if (!SetFileInformationByHandle(
-          handle.get(), FileDispositionInfo, &disposition, sizeof(disposition)))
+  if (!RemoveByHandle(handle.get()))
     return Win32Error("remove", normalized, "failed to remove file");
   return {};
 }
