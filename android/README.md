@@ -106,8 +106,8 @@ git submodule update --init --recursive
 cd android
 "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
   'platforms;android-36' 'build-tools;35.0.0' \
-  'ndk;28.2.13676358' 'cmake;3.31.6' 'platform-tools'
-export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+  'ndk;29.0.14206865' 'cmake;3.31.6' 'platform-tools'
+export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/29.0.14206865"
 export PATH="$ANDROID_HOME/platform-tools:$PATH"
 python3 prepare.py
 python3 prepare-skia.py
