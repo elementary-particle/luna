@@ -461,11 +461,6 @@ else()
 endif()
 
 # Generate luajit.h
-set(GIT_FORMAT %ct)
-if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Windows")
-  set(GIT_FORMAT %%ct)
-endif()
-
 execute_process(
   COMMAND git --version
   RESULT_VARIABLE GIT_EXISTENCE
@@ -483,11 +478,25 @@ execute_process(
 
 if((GIT_EXISTENCE EQUAL 0) AND (GIT_IN_REPOSITORY EQUAL 0))
   message(STATUS "Using Git: ${GIT_VERSION}")
-  add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/luajit_relver.txt
-    COMMAND git -c log.showSignature=false show -s --format=${GIT_FORMAT}
-      > ${CMAKE_BINARY_DIR}/luajit_relver.txt
+  execute_process(
+    COMMAND git -c log.showSignature=false show -s --format=%ct
     WORKING_DIRECTORY ${LUAJIT_DIR}
+    OUTPUT_VARIABLE LJ_RELVER OUTPUT_STRIP_TRAILING_WHITESPACE
   )
+  execute_process(COMMAND git rev-parse --path-format=absolute --git-path HEAD
+    WORKING_DIRECTORY ${LUAJIT_DIR}
+    OUTPUT_VARIABLE LJ_GIT_HEAD OUTPUT_STRIP_TRAILING_WHITESPACE)
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${LJ_GIT_HEAD}")
+  execute_process(COMMAND git symbolic-ref -q HEAD
+    WORKING_DIRECTORY ${LUAJIT_DIR}
+    OUTPUT_VARIABLE LJ_GIT_REF OUTPUT_STRIP_TRAILING_WHITESPACE)
+  if(LJ_GIT_REF)
+    execute_process(COMMAND git rev-parse --path-format=absolute --git-path "${LJ_GIT_REF}"
+      WORKING_DIRECTORY ${LUAJIT_DIR}
+      OUTPUT_VARIABLE LJ_GIT_REF_PATH OUTPUT_STRIP_TRAILING_WHITESPACE)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${LJ_GIT_REF_PATH}")
+  endif()
+  file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/luajit_relver.txt" CONTENT "${LJ_RELVER}\n" @ONLY)
 else()
   string(TIMESTAMP current_epoch "%s")
   message(STATUS "Using current epoch: ${current_epoch}")
@@ -504,14 +513,16 @@ add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/luajit.h
        ${CMAKE_BINARY_DIR}/luajit_relver.txt
        ${CMAKE_BINARY_DIR}/luajit.h
   DEPENDS ${LUAJIT_DIR}/src/luajit_rolling.h
+  DEPENDS minilua ${LUAJIT_DIR}/src/host/genversion.lua
   DEPENDS ${CMAKE_BINARY_DIR}/luajit_relver.txt
 )
 
 # Generate buildvm_arch.h
+file(GLOB LJ_DYNASM_SOURCES CONFIGURE_DEPENDS "${LUAJIT_DIR}/dynasm/*.lua")
 add_custom_command(OUTPUT ${BUILDVM_ARCH_H}
   COMMAND ${MINILUA_PATH} ${DASM_PATH} ${DASM_FLAGS}
           -o ${BUILDVM_ARCH_H} ${VM_DASC_PATH}
-  DEPENDS minilua ${DASM_PATH} ${CMAKE_BINARY_DIR}/luajit.h)
+  DEPENDS minilua ${LJ_DYNASM_SOURCES} ${VM_DASC_PATH} ${CMAKE_BINARY_DIR}/luajit.h)
 add_custom_target(buildvm_arch_h ALL
   DEPENDS ${BUILDVM_ARCH_H}
 )
@@ -590,7 +601,7 @@ add_custom_command(
     ${BUILDVM_PATH} -m bcdef -o ${LJ_BCDEF_PATH} ${LJ_LIB_SOURCES}
   COMMAND
     ${BUILDVM_PATH} -m vmdef -o ${LJ_VMDEF_PATH} ${LJ_LIB_SOURCES}
-  DEPENDS buildvm ${LJ_LIB_SOURCE}
+  DEPENDS buildvm ${LJ_LIB_SOURCES}
   WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/)
 
 add_custom_target(lj_gen_headers ALL
@@ -605,7 +616,7 @@ add_custom_command(
   OUTPUT ${LJ_FOLDDEF_PATH}
   COMMAND
     ${BUILDVM_PATH} -m folddef -o ${LJ_FOLDDEF_PATH} ${LJ_FOLDDEF_SOURCE}
-  DEPENDS ${BUILDVM_PATH}
+  DEPENDS buildvm ${LJ_FOLDDEF_SOURCE}
   WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/)
 
 add_custom_target(lj_gen_folddef ALL
