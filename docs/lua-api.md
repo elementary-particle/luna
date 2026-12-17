@@ -1,111 +1,135 @@
-# Lua runtime and tasks
+# Lua tasks, events and futures
 
-The `luna` module currently exposes helpers in a few main areas:
-
-- Engine: `start`, `next_frame`, `await`, `make_event`, `wait`, `now`, `after`, `set_frame_time`, `set_window_size`
-- Rendering: `make_canvas`, `window`
-- Input: `input.poll_events`, keyboard state/text input helpers, mouse state/capture helpers, touch device/finger queries, and SDL3 gamepad state/rumble/LED/sensor helpers
-- Assets: `assets:image`, `assets:font`, `assets:audio`; futures with `await`, `poll`, `result`, `event`
-- Audio: `audio.track_create`, `audio.track_destroy`, `audio.track_set`, `audio.track_play`, `audio.track_stop`, `audio.track_playing`, `audio.track_pause`, `audio.track_resume`, `audio.track_paused`, `audio.track_stop_event`, `audio.track_set_gain`, `audio.set_mixer_gain`
-- Files: `fs.game`, `fs.user`, `fs.cache`; independent `json.encode` / `json.decode`
-- Profiling: `tracy.begin_zone`, `tracy.end_zone` when Tracy is compiled in
-
-Poll events with `luna.input.poll_events()`. The top-level `luna.poll_events`
-API has been removed. Mouse events use `mouse_motion`, `mouse_button_down`,
-and `mouse_button_up`; coordinates and button names remain available.
-
-## File VFS and save data
-
-The C++ VFS API uses file-oriented names: `luna::file::Vfs`,
-`FileStatus`, `FileInfo`, `MappedFile`, `FileStream`, and `FileSource`.
-Fallible operations return `FileStatus`; successful outputs are written to
-caller-provided output arguments.
-
-Game content is still described as assets in author-facing text, but the
-runtime file layer is not asset-specific. Image, font, audio, Lua entry, and
-package-backed reads all use the same `MappedFile` or `FileStream` primitives.
-
-Lua storage uses rooted filesystem handles with asynchronous reads, seekable
-streams, metadata, atomic writes, and non-recursive removal. JSON is independent
-of storage. Assets accept file references or immutable blobs. Module loading
-uses the game VFS, not host `package.path`.
-
-See [Filesystem and asset API](fs-assets.md) for the complete contract,
-manifest format, examples, and current limits. See [Canvas](canvas.md) for
-rendering methods and backend differences.
-
-## Save Data and Files
-
-Save paths are relative to `luna.fs.user`, isolated by the `id` in `game.json`
-(or `--game-id`). Writes atomically replace a whole file; JSON encoding is a
-separate operation. Absolute paths, traversal, symlinks and Windows reparse
-points below the root are rejected. The supplied root itself is trusted.
+Luna executes the entry file once. Call `luna.start(fn)` to queue a task
+that can wait. The main loop runs while at least one task is alive.
+This complete `main.lua` prints a message after a quarter second and exits.
 
 ```lua
 local luna = require("luna")
+
 luna.start(function()
-  local encoded = assert(luna.json.encode({ chapter = 3 }))
-  local ok, err = luna.await(luna.fs.user:write("slots/1.json", encoded))
-  assert(ok, err and err.message)
-  local blob, read_error = luna.await(luna.fs.user:read("slots/1.json"))
-  assert(blob, read_error and read_error.message)
-  local state = assert(luna.json.decode(blob))
-  assert(state.chapter == 3)
+  local deadline, alarm = luna.after(0.25)
+  luna.wait(alarm)
+  print("Requested", deadline, "resumed", luna.now())
 end)
 ```
 
-Future results are reusable: multiple consumers receive the same successful
-objects. Operational failures return `nil, Error`; invalid API usage throws.
-Waiting on the same event more than once resumes the coroutine once when that
-event is signaled. An uncaught coroutine error stops the runtime and produces a
-nonzero process exit status.
+For a window that stays open, see the [interactive example](../README.md#make-a-game).
+In the other guides, snippets assume `local luna = require("luna")` and a
+running task unless they include their own entry point.
 
-## Runtime notes
+## Find the right API
 
-- Graphics initialization is deferred until the first frame, so Vulkan-related failures may appear when the main loop begins rather than at process startup.
-- The engine uses a small worker pool to complete background asset-loading jobs.
+| Task | API |
+| --- | --- |
+| Handle input or a close request | [`luna.input` and `luna.input_event`](input.md) |
+| Draw to the window or schedule animation | [`acquire_frame`, `present` and `display_event`](presentation.md) |
+| Create a drawing surface, paint or path | [`make_canvas` and `window`](canvas.md) |
+| Read data, save progress and load resources | [`fs`, `json` and `assets`](fs-assets.md) |
+| Mix sounds and wait for playback | [`audio`](audio.md) |
 
-### Touch coordinates
+## Split work into modules
 
-Finger event `x` and `y` use logical canvas coordinates, with the renderer's
-scale and letterbox/pillarbox offsets removed. Touches in the bars are not
-clamped: `in_bounds` is false and coordinates may lie outside the canvas.
-`raw_x`/`raw_y` use window coordinates. `normalized_x`/`normalized_y` and touch
-`dx`/`dy` retain SDL's normalized window units. The `touch_fingers` state query
-also returns normalized window positions.
+For `require("ui.menu")` Luna checks preloaded modules, then the game paths
+`ui/menu.lua` and `ui/menu/init.lua`. A successful require is cached by Lua.
+Use the same names in loose files and [mounted bundles](game-archive.md).
+The host's Lua and C module searchers are replaced. LuaJIT still opens its
+standard libraries, so only load trusted scripts.
 
-## Track playback controls
+## Wait for the first event
+
+`luna.wait(a, b, ...)` takes one or more events and returns the **one-based
+index** of the event that woke this task. A task waiting on multiple events
+resumes once. Use the index for the immediate reason and check any other
+state you care about after waking.
 
 ```lua
-luna.audio.track_play(track, { loops = -1, fade_in_ms = 200 })
-luna.audio.track_pause(track)
-assert(luna.audio.track_paused(track))
-luna.audio.track_resume(track)
-luna.audio.track_stop(track, 200) -- optional fade-out milliseconds
+local _, alarm = luna.after(2)
+local reason = luna.wait(luna.input_event, alarm)
+if reason == 1 then
+  for _, event in ipairs(luna.input.poll_events()) do
+    print(event.type)
+  end
+else
+  print("No input for two seconds")
+end
 ```
 
-`loops = 0` plays once (default); `-1` loops indefinitely. A positive count is
-additional repeats. `track_pause` and `track_resume` preserve position and are
-safe to repeat. Pausing a stopped track or resuming an unpaused track is a no-op.
-These calls, and `track_paused`, raise an argument error for unknown track IDs,
-consistent with the existing track APIs.
+- `luna.now()` is elapsed time in seconds on the scheduler's clock. It advances
+  between main loop turns. A busy loop reading it prevents progress.
+- `luna.after(seconds)` takes a finite, nonnegative delay and returns an
+  absolute deadline and a one-shot event. Pass the **second** result to
+  `wait`. Zero schedules a wake on a later turn.
+- `luna.input_event` stays ready while input is queued. Drain it before
+  waiting again. `luna.display_event` fires only while subscribed and
+  presentation is active.
+- `luna.make_event()` creates an event. `event:signal()` wakes all current
+  waiters. Signals carry no data and do not accumulate. Keep lasting state
+  in a Lua variable. Timer events also fire only once.
 
-`track_playing` is **false while paused**. Pausing does not signal
-`track_stop_event`; resuming is different from calling `track_play` again.
-A menu should pause both the application's presentation clock and its tracks,
-and suspend completion polling while paused. Otherwise a check such as
-`not track_playing(track)` can incorrectly interpret pause as completion.
-The game owns which tracks belong to a paused session; there is no implicit
-mixer-wide pause when a Lua coroutine waits.
+## Coordinate two tasks
 
-Normal `not_found` filesystem results (for example an empty slot on first
-launch) are logged at debug level. The future still returns the same typed
-error; this does not suppress it or convert failure into success.
+`start` queues a function and returns immediately. Lua tasks run cooperatively
+on one thread. A signal queues the other task, which runs when control returns
+to the scheduler. Here the shared value also covers a late subscriber.
 
-### Pixel and image filters
+```lua
+local luna = require("luna")
+local changed = luna.make_event()
+local result
 
-`canvas:pixel_filter(options)` compiles a color matrix or basic adjustment;
-`paint.pixel_filter` applies it before coverage and blending, including at layer
-restore. `canvas:image_filter(options)` compiles blur, convolution, erode, dilate,
-or displacement. `canvas:filter_image(image, filter)` creates a filtered image
-with the same dimensions. See [filter operations and semantics](filters.md).
+luna.start(function()
+  while result == nil do luna.wait(changed) end
+  print(result)
+end)
+
+luna.start(function()
+  result = "Ready"
+  changed:signal()
+end)
+```
+
+Return from a task to finish it. When processing `quit`, arrange for other
+waiting tasks to finish too. A pending background job alone cannot keep the
+game running. Await important saves before the last task exits.
+
+## Collect a future
+
+File and asset operations start when called. Start independent operations
+before awaiting either one to let workers overlap the work.
+
+```lua
+local game = luna.fs.game
+local entry = game:stat("main.lua")
+local files = game:list("")
+local info, err = luna.await(entry)
+if not info then error(err.message) end
+local contents = assert(luna.await(files))
+print(info.size, #contents)
+```
+
+| Call | Pending | Finished |
+| --- | --- | --- |
+| `luna.await(f)` | Suspends this task | Returns the values from `f:result()` |
+| `f:poll()` | `false` | `true, true` on success or `true, false` on failure |
+| `f:result()` | Raises a Lua error | Returns the result values or `nil, err` |
+| `f:event()` | Event signaled at completion | The signal may already have passed |
+
+Prefer `await` for a single future. When waiting on a future alongside other
+events, check `f:poll()` before each wait. Reading a future again returns the
+same successful objects, including the same cursor for an open file.
+
+## Diagnose an unexpected exit
+
+A failed operation such as reading a missing file returns a [structured error](fs-assets.md#errors).
+Invalid arguments can raise immediately. An uncaught task error stops the
+other queued and waiting tasks and makes the desktop process exit with a
+failure status. Look for the Lua traceback in the log.
+
+A task that holds a [window frame](presentation.md) must present it before it
+yields or returns. Load assets before acquiring the frame. During shutdown,
+finalizers cannot start new tasks.
+
+For a build configured with `-DLUNA_ENABLE_TRACY=ON`, wrap synchronous work in
+`luna.tracy.begin_zone("layout")` and `luna.tracy.end_zone()`. Guard both
+calls with `if luna.tracy then ... end` in scripts shared with ordinary builds.

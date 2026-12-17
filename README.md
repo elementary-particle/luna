@@ -1,196 +1,107 @@
 # Luna
 
-Luna is a small native runtime for Lua-driven 2D applications. It combines a coroutine-based Lua host with a build-time-selectable rendering backend, SDL3 windowing/input, and SDL3_mixer audio playback.
+Luna runs Lua games on Linux, Windows and Android. A game can start as a
+single `main.lua` file. The same code can run from a `.luna` bundle with its
+fonts, images and audio.
 
-The executable treats the selected root directory as its runtime root, loads a Lua entry file from the file VFS at startup (default `main.lua`), and exposes engine, rendering, content-loading, audio, and save-file helpers through `require("luna")`.
+[Run a demo](#run-a-demo) · [Make a game](#make-a-game) · [Package it](#ship-the-same-game) · [Browse all guides](#guides)
 
-## What It Includes
+Luna embeds LuaJIT. Scripts draw on a 2D canvas with Skia (Vulkan) or
+Blend2D (CPU), receive SDL3 input and play audio through SDL3_mixer. A script
+can sleep between touches or request a new frame for each animation step.
 
-- LuaJIT embedded directly in the project
-- SDL3 windowing, input, and event pumping
-- GPU-accelerated Skia Graphite backend
-- CPU-based Blend2D backend
-- Canvas-style drawing APIs for rectangles, images, text, and paragraphs
-- Asynchronous file-backed loading for images, font faces, and audio assets
-- A small event/promise model for coordinating background work from Lua
-- Sandboxed save-data helpers with JSON read/write support
+## Run a demo
 
-## Project Layout
+[Build the desktop tools](docs/building.md) or [open the Android launcher](android/README.md).
+From the repository root, run the desktop build with the included icon demo.
 
-- `src/`: engine, renderer, canvas, audio mixer, logging, and VFS implementation
-- `vendor/`: vendored LuaJIT build integration and renderer submodules
-- `vcpkg-ports/`: overlay ports for Skia and SDL3-related packages
-- `vcpkg-triplets/`: custom triplets used by the provided CMake presets
-- `docs/`: runtime API, rendering, storage, packaging, and testing guides
-- `test/`: native regression suites and Lua demos
-
-## Requirements
-
-- CMake 3.20 or newer
-- Ninja
-- A working `vcpkg` installation exposed through `VCPKG_ROOT`
-- A C++20-capable toolchain
-- A Vulkan-capable system and graphics driver when the Skia backend is enabled
-
-The repository is set up around `vcpkg` manifests and CMake presets. Dependencies such as `fmt`, `SDL3`, `SDL3_mixer`, `Skia`, and Vulkan Memory Allocator are resolved through `vcpkg`. LuaJIT is vendored as `vendor/luajit` and must be initialized for every build. The Blend2D backend additionally expects `vendor/asmjit` and `vendor/blend2d` to be initialized as git submodules.
-
-## Building
-
-### Linux
-
-The repo includes a preset for the custom `x64-linux-clang-lto` triplet:
-
-```bash
-git submodule update --init --recursive
-cmake --preset vcpkg-x64-linux
-cmake --build build
+```sh
+./build/luna --root test/demo --script icon_animation.lua
 ```
 
-### Android
+On Windows, use `.\build\luna.exe` with the same arguments. A disk turns into
+a crescent over 3.3 seconds. Click, tap or press **R** to replay. Press
+**Escape** to close. The [demo walkthrough](test/demo/icon_animation.md)
+shows where the animation, scaling and input live.
 
-A standalone Android Studio project lives in [`android/`](android/README.md).
-It packages the shared engine with SDL3, LuaJIT, and selectable Blend2D (CPU)
-or Skia (Vulkan GPU) rendering for ARM64 devices and x86-64 emulators, with a
-bundled touch demo.
+## Make a game
 
-### Windows
+Create a directory called `hello` at the repository root. Save this as
+`hello/game.json`. Give your own game a unique ID for desktop saves. On
+Android, also use a [game-specific save path](android/README.md#save-files).
 
-The repo also includes a preset for the custom `x64-windows-clangcl-lto` triplet:
-
-```powershell
-git submodule update --init --recursive
-cmake --preset vcpkg-x64-windows
-cmake --build build
+```json
+{
+  "id": "org.example.hello",
+  "entry": "main.lua"
+}
 ```
 
-If `VCPKG_ROOT` is not set, CMake will not be able to find the toolchain file used by the presets.
-
-Backend selection is controlled at configure time:
-
-```bash
-cmake --preset vcpkg-x64-linux -DLUNA_BACKEND_SKIA=ON -DLUNA_BACKEND_BLEND2D=ON
-cmake --build build
-```
-
-If you want Blend2D in the build, initialize the renderer submodules first:
-
-```bash
-git submodule update --init --recursive
-cmake --preset vcpkg-x64-linux -DLUNA_BACKEND_BLEND2D=ON
-cmake --build build
-```
-
-To build Skia only and skip the Blend2D submodules:
-
-```bash
-git submodule update --init vendor/luajit
-cmake --preset vcpkg-x64-linux -DLUNA_BACKEND_BLEND2D=OFF
-cmake --build build
-```
-
-To build Blend2D only and skip Vulkan at runtime:
-
-```bash
-git submodule update --init --recursive
-cmake --preset vcpkg-x64-linux -DLUNA_BACKEND_SKIA=OFF -DLUNA_BACKEND_BLEND2D=ON
-cmake --build build
-```
-
-## Running
-
-By default, Luna uses the current working directory as the root. It reads
-`game.json` when present and uses its entry, otherwise `main.lua`:
-
-```bash
-./build/luna
-```
-
-You can also provide an explicit Lua entry path in the file VFS:
-
-```bash
-./build/luna --script path/to/main.lua
-```
-
-Named flags are available when the root and script path need to be set
-independently:
-
-```bash
-./build/luna --root path/to/game --script scripts/main.lua
-```
-
-If the build includes more than one renderer backend, you can select one at
-startup with `LUNA_BACKEND`:
-
-```bash
-LUNA_BACKEND=skia ./build/luna
-LUNA_BACKEND=blend2d ./build/luna --script path/to/main.lua
-```
-
-Accepted values are `skia` and `blend2d` (`blend2d_cpu` is also accepted as an
-alias). If `LUNA_BACKEND` is unset, Luna keeps its default backend selection.
-If you request a backend that was not compiled into the current build, startup
-fails with a clear error.
-
-Blend2D also accepts an optional worker-count parameter through
-`LUNA_BLEND2D_THREAD_COUNT`:
-
-```bash
-LUNA_BACKEND=blend2d LUNA_BLEND2D_THREAD_COUNT=4 ./build/luna
-```
-
-Set `LUNA_BLEND2D_THREAD_COUNT=0` to keep Blend2D in synchronous mode.
-
-On Windows, run the generated `luna.exe` from the build output directory.
-
-## Minimal Lua Example
+Save this as `hello/main.lua`. The square changes color once per tap or left
+click. Resize the window to see it stay centered.
 
 ```lua
 local luna = require("luna")
 
-local function main()
+luna.start(function()
+  local bright = false
   while true do
-    local events = luna.input.poll_events()
-    for _, event in ipairs(events) do
-      if event.type == "quit" then
-        return
+    for _, e in ipairs(luna.input.poll_events()) do
+      if e.type == "quit" then return end
+      if e.type == "finger_down"
+          or (e.type == "mouse_button_down" and e.button == "left") then
+        bright = not bright
       end
     end
 
-    luna.window:clear(0xFF1D2026)
-    luna.window:draw_rect(100, 100, 320, 180, {
-      shader = 0xFFFFCC66,
-      style = "fill",
-    })
-
-    luna.next_frame()
+    local frame = luna.acquire_frame()
+    if frame then
+      local w, h = frame:size()
+      local side = math.min(w, h) / 3
+      frame:clear(0xFF192338)
+      frame:draw_rect((w - side) / 2, (h - side) / 2, side, side,
+                      {shader = bright and 0xFFFFCB65 or 0xFF78D5CF})
+      luna.present(frame)
+      luna.wait(luna.input_event)
+    else
+      luna.wait(luna.display_event, luna.input_event)
+    end
   end
-end
-
-luna.start(main)
+end)
 ```
 
-## Documentation
-
-- [Lua runtime and tasks](docs/lua-api.md)
-- [Canvas, paths, shaders, and text](docs/canvas.md)
-- [Filesystem and asset API](docs/fs-assets.md)
-- [Game archives and portable distribution](docs/game-archive.md)
-- [Testing and contributing tests](docs/testing.md)
-
-Engine documentation belongs here. Scenario logic, native-game recovery,
-reference observations, and port-specific validation belong in the companion
-game project.
-
-## Packaging
-
-Package a stable content directory (including `game.json`) and run it directly:
+Run from the directory containing `hello` and `build`.
 
 ```sh
-./build/luna_pack create path/to/content game.luna
-./build/luna_pack verify game.luna
-./build/luna --root game.luna
+./build/luna --root hello
 ```
 
-Archives use independently checked 256 KiB LZ4/stored chunks for seekable game
-access. A directory manifest can mount multiple archives with `"type": "package"`.
-See [the archive format and distribution guide](docs/game-archive.md).
+Each pass drains the input queue and draws the current state. Once the frame
+is visible, the task sleeps until input or a window event arrives. If Luna
+cannot supply a frame yet, the task also listens for the next display opportunity.
+
+## Ship the same game
+
+Close the game before packaging. Choose a fresh output name outside `hello`.
+
+```sh
+./build/luna_pack create hello hello.luna
+./build/luna_pack verify hello.luna
+./build/luna --root hello.luna
+```
+
+You can also open `hello.luna` on [Android](android/README.md). Only run games
+you trust. Bundles contain executable Lua code.
+
+## Guides
+
+| I want to… | Start here |
+| --- | --- |
+| Install dependencies or choose a renderer | [Desktop builds](docs/building.md) · [Android builds](android/README.md#build-the-apk) |
+| Run tasks, wait for a timer or handle failures | [Lua runtime](docs/lua-api.md) |
+| Handle taps, keys, text and gamepads | [Input](docs/input.md) |
+| Animate, resize or fit a scene to a window | [Frames and layout](docs/presentation.md) |
+| Draw shapes, images and text | [Canvas](docs/canvas.md) · [Filters](docs/filters.md) |
+| Load assets, save progress or play music | [Files and assets](docs/fs-assets.md) · [Audio](docs/audio.md) |
+| Split a game across bundles | [Manifests and packaging](docs/game-archive.md) · [Binary format](docs/archive-format.md) |
+| Change the engine or add a regression | [Source map and lifecycle](docs/architecture.md) · [Testing](docs/testing.md) |

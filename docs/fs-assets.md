@@ -1,154 +1,146 @@
-# Filesystem and asset API
+# Files, saves and assets
 
-The Lua API separates bytes, resource decoding, and game state. There are no
-host paths, save-slot conventions, or implicit JSON serialization in the FS API.
+Choose a root before choosing a path. A game uses the same `luna.fs.game`
+calls whether it runs from a directory or a [bundle](game-archive.md).
 
-See the [Lua runtime overview](lua-api.md) for task usage and a save-file example,
-and [game archives](game-archive.md) for distribution and the package format.
+| Root | Use it for | Access |
+| --- | --- | --- |
+| `luna.fs.game` | Scripts, fonts, images and other shipped files | Read only |
+| `luna.fs.user` | Saves and settings that must survive a restart | Read and write |
+| `luna.fs.cache` | Previews and other data you can regenerate | Read and write |
 
-## Filesystems
+**Keep saves separate.** Desktop storage uses the [game ID](game-archive.md#gamejson).
+The Android launcher shares its private `files/user` and `files/cache`
+directories across games. Give files a game-specific prefix on both platforms,
+as in the example below. Luna does not automatically evict cache files.
 
-- `luna.fs.game`: read-only mounted content.
-- `luna.fs.user`: persistent game-specific data.
-- `luna.fs.cache`: disposable game-specific data. Do not put saves here.
+## Load and update a save
 
-All paths are relative to their handle. Absolute paths, parent traversal,
-embedded NULs, and symlinks/reparse points below native roots are rejected.
-`list("")` and `stat("")` address the root. Listing is non-recursive and returns
-root-relative paths in deterministic order.
-
-| Operation | Successful future result |
-| --- | --- |
-| `fs:read(path)` | Immutable `Blob` |
-| `fs:open(path)` | Seekable `ReadStream` |
-| `fs:stat(path)` | `{path, kind="file" or "directory", size}` |
-| `fs:list(path)` | Array of the same metadata records |
-| `fs:write(path, string_or_blob)` | `true` |
-| `fs:remove(path)` | `true` |
-
-`write` creates parent directories and atomically replaces the destination
-using a same-directory temporary. On failure before replacement, the previous
-file remains intact. Live readers retain the old file. Atomicity is not a
-power-loss durability guarantee: there is no fsync/durable option yet.
-Concurrent writes have no submission-order guarantee; await one before starting
-another when order matters. Removal accepts regular files only; missing files
-return `not_found`. Neither operation is allowed on `game`.
-
-`fs:ref(path)` is synchronous and performs no I/O. It returns an immutable
-filesystem/path reference, not a file snapshot; each load resolves the current
-file. Invalid reference paths are argument errors. Referenced files need not
-exist yet.
-
-## Futures, blobs, and streams
-
-`luna.await(future)` waits inside a Luna task and returns the result. Outside a
-task, use `future:poll()` to check readiness and `future:result()` when settled.
-The successful result objects are retained by the future and can be read more
-than once, including by multiple tasks. Discard the future to release its
-additional ownership. Discarding a pending future does not cancel its job.
-
-- `future:poll()`: `false` while pending; otherwise `true, succeeded`.
-- `future:result()`: successful values, or `nil, Error`; throws while pending.
-- `future:event()`: completion event for custom schedulers. Check readiness
-  before waiting: events are edge-triggered, not retained notifications.
-- `blob:size()`: byte count.
-- `blob:string()`: a Lua string copy, preserving embedded NULs.
-- `stream:read(count)`: future returning a blob of up to count bytes.
-- `stream:seek("set"|"cur"|"end", offset)`: future returning the new position.
-- `stream:close()`: future returning true; idempotent.
-
-An empty read at end-of-file is successful. Individual stream reads are limited
-to 64 MiB. Wait for an outstanding stream operation to settle before starting the
-next operation; concurrent operations on one cursor are argument errors. The
-stream closes automatically when its last owner is released.
-
-Filesystem access and decoding run on workers; result publication and renderer
-resource finalization run on the Lua thread. Lua module loading remains
-synchronous because `require` is synchronous.
-
-## Errors and JSON
-
-Operational failures return `nil, {code, operation, path, message, native_code}`.
-Use `code` for control flow and `message` for diagnostics. Codes include
-`not_found`, `invalid_path`, `not_a_file`, `is_directory`, `not_a_directory`,
-`permission_denied`, `io_error`, `format_error`, `unsupported`, and
-`budget_exceeded`. Wrong argument types, invalid options, and premature
-`result()` calls throw. Worker exceptions become `io_error` results.
-
-`luna.json.encode(value)` returns a string; `luna.json.decode(string_or_blob)`
-returns a Lua value. Both are synchronous, storage-independent and return
-`nil, Error` on serialization/parse failure.
-
-## Assets
+This example counts launches. It creates a new save only if the file is
+missing. A parse or permission error stops the update so the previous data
+stays available for recovery.
 
 ```lua
-local image, width, height =
-  luna.await(luna.assets:image(luna.fs.game:ref("images/title.png")))
-local registered, err =
-  luna.await(luna.assets:font(luna.fs.game:ref("fonts/dialogue.ttf")))
-local music, audio_error =
-  luna.await(luna.assets:audio(luna.fs.game:ref("music/title.ogg"),
-    { mode = "stream" }))
+local luna = require("luna")
+
+luna.start(function()
+  local user = luna.fs.user
+  local path = "org.example.hello/progress.json"
+  local bytes, read_error = luna.await(user:read(path))
+  local state
+
+  if bytes then
+    local value, parse_error = luna.json.decode(bytes)
+    if parse_error then error(parse_error.message) end
+    assert(type(value) == "table" and type(value.launches) == "number",
+           "Invalid progress file")
+    state = value
+  elseif read_error.code == "not_found" then
+    state = {launches = 0}
+  else
+    error(read_error.message)
+  end
+
+  state.launches = state.launches + 1
+  local encoded, encode_error = luna.json.encode(state)
+  if not encoded then error(encode_error.message) end
+  local ok, write_error = luna.await(user:write(path, encoded))
+  if not ok then error(write_error.message) end
+  print("Launches", state.launches)
+end)
 ```
 
-Each loader accepts a file reference or a blob; strings are deliberately not
-ambiguous file-or-data inputs. Image results remain compatible with canvas
-paints. Font loading registers the font with the renderer and returns true;
-canvas font styles still select family/weight, rather than an opaque file handle.
-Audio results remain compatible with `luna.audio.track_set`.
+`luna.json.encode(value)` and `luna.json.decode(string_or_blob)` run
+synchronously. Dense tables indexed from 1 encode as arrays, including
+`{}` which becomes `[]`. Use string keys for objects. JSON `null` decodes to
+Lua `nil`, so a null field disappears from a table. Check the second return
+value to distinguish a parse error from a valid null.
 
-Audio modes:
+## Work with paths and bytes
 
-- `memory` (default): retain compressed audio in memory; decode during playback.
-- `decode`: retain decoded PCM.
-- `stream`: retain an opened source and read on demand, without a whole-file
-  buffer. Tracks use independent cursors on the same pinned source. Replacing
-  its path after loading does not change the loaded audio.
+Write paths relative to the selected root, such as `images/title.png`.
+Use `""` for the root of `stat` or `list`. Absolute paths, drive prefixes,
+`..` components and embedded NULs are invalid. Native file access rejects
+symlinks and Windows reparse points below the trusted root.
 
-The SDL mixer performs track decoder setup when a stream is attached; track
-attachment itself is still synchronous. Format validation happens in the load
-job. Decoder-owned data, open sources and mappings survive releasing the
-future. Tracks retain their audio while attached.
+All operations in the table return [futures](lua-api.md#collect-a-future).
+The right column is the value after `luna.await` succeeds.
 
-The game VFS has a 64 MiB raw-cache budget. Native mappings do not allocate a
-second full-file byte buffer. User/cache reads bypass the raw cache. Decoded
-resource caching remains caller-owned; there is no global decoded-cache or
-in-flight load deduplication.
+| Operation | Result |
+| --- | --- |
+| `root:read(path)` | Immutable blob. `blob:size()` counts bytes and `blob:string()` copies them, including NULs. |
+| `root:open(path)` | Seekable read stream |
+| `root:stat(path)` | Table with `path`, `kind` (`"file"` or `"directory"`) and `size` in bytes |
+| `root:list(path)` | Ordered array of immediate children with the same metadata |
+| `root:write(path, string_or_blob)` | `true` after replacing the file and creating any missing parents |
+| `root:remove(path)` | `true` after deleting one regular file. A missing file gives `not_found`. |
 
-## Startup and modules
+Writes use a temporary file in the destination directory. If replacement
+fails, the old file survives. Existing readers keep their original data.
+Atomic replacement provides no guarantee against power loss. Await each
+write before submitting the next when order matters.
 
-An optional `game.json` in `--root` configures the game:
+## Read part of a file
 
-```json
-{
-  "id": "my-game",
-  "entry": "main.lua",
-  "mounts": [
-    {"type": "directory", "path": "content", "prefix": "/", "priority": 0}
-  ]
-}
+```lua
+local stream = assert(luna.await(luna.fs.game:open("main.lua")))
+local head = assert(luna.await(stream:read(64)))
+print(head:size(), head:string())
+local pos = assert(luna.await(stream:seek("set", 0)))
+assert(pos == 0)
+assert(luna.await(stream:close()))
 ```
 
-The loose root is mounted at priority -100. Additional mount paths are relative
-to that root. The longest mount prefix wins; within that prefix, higher
-priorities win and equal-priority mounts retain declaration order.
-Directory listing uses the first resolving source (not an overlay union).
-`id` is required when a manifest exists
-and permits ASCII letters, digits, dots, underscores and hyphens (not "." or
-".."). It is independent of installation location. `--game-id` overrides it.
-Without either, development runs share `luna-development`; ship a manifest to
-avoid that shared identity. SDL selects the per-user preference directory;
-`user` and `cache` are separate subdirectories there. Cache eviction/cleanup is
-not automatic.
+- `read(n)` accepts an integer from 0 through 64 MiB and returns up to `n`
+  bytes. A zero-length blob at end of file is a successful read.
+- `seek(origin, offset)` takes a byte offset relative to `"set"` (start),
+  `"cur"` (cursor) or `"end"`. The result is the new absolute byte position.
+- `close()` is safe to repeat. The last owner also releases the stream.
 
-`--script` overrides the manifest entry. The engine does not change the process
-working directory. Its `require` searcher preserves preload modules (including
-`luna`) and searches the game VFS for `module/name.lua` and
-`module/name/init.lua`. Host Lua/C searchers are removed. This is portability,
-not a hostile-script sandbox: the ordinary Lua libraries are still available.
+Await each operation before starting another on the same cursor. Open a
+second stream for independent reads. Reusing an open future shares the cursor.
 
-Directory and package mounts are implemented. `--root` also accepts a single
-`.luna` archive containing the manifest and game content. See
-[the archive specification and packaging commands](game-archive.md). Durable
-saves, centralized decoded caching, and game-specific checkpoint serialization
-remain separate work.
+## Load an image, font or sound
+
+`root:ref(path)` synchronously validates the path without opening it. A load
+through the reference sees the file at load time. To reuse specific bytes,
+pass a blob from `read` instead. Loaders accept these two input types.
+A plain string is ambiguous and raises a Lua error.
+
+```lua
+local game = luna.fs.game
+local title = game:ref("images/title.png")
+local image, width_or_error, height = luna.await(luna.assets:image(title))
+if not image then error(width_or_error.message) end
+local width = width_or_error
+print("Title dimensions", width, height)
+```
+
+| Loader | Successful result | Next step |
+| --- | --- | --- |
+| `luna.assets:image(input)` | Image, width, height | [Draw the image as a shader](canvas.md#images-and-offscreen-canvases) |
+| `luna.assets:font(input)` | `true` after registration | [Select the font by family](canvas.md#text) |
+| `luna.assets:audio(input, options)` | Audio handle | [Choose a loading mode and attach a track](audio.md) |
+
+The game filesystem has a 64 MiB raw data cache. Mutable roots bypass it.
+Keep decoded assets you plan to reuse. Concurrent loads are independent.
+A completed future also retains its results until released. Dropping a
+pending future leaves the worker job running.
+
+## Errors
+
+An operational failure returns `nil, err`. Use `err.code` for decisions and
+`err.message` for diagnostics. The table also contains `operation`, `path`
+and `native_code`. For example, a missing optional save can be normal on the
+first launch, while a missing shipped font indicates a packaging problem.
+
+| Codes | Check |
+| --- | --- |
+| `not_found`, `invalid_path` | Root, path spelling and [mount order](game-archive.md#mount-order) |
+| `not_a_file`, `is_directory`, `not_a_directory` | File versus directory at each path component |
+| `permission_denied` | Writable root and access rights |
+| `format_error`, `unsupported` | Data format, decoder and bundle revision |
+| `io_error`, `budget_exceeded` | Native error details, storage availability and operation limits |
+
+Invalid arguments, simultaneous operations on one stream and reading a
+pending future's result raise Lua errors directly.
