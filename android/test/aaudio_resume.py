@@ -28,8 +28,11 @@ with tempfile.TemporaryDirectory(prefix="luna-aaudio-test-") as directory:
     target = sdl / "src/audio/aaudio/SDL_aaudio.c"
     target.parent.mkdir(parents=True)
     target.write_text(source)
-    patch = ROOT / "patches/SDL/aaudio-resume-recovery.patch"
-    subprocess.run(["git", "apply", "--reverse", str(patch)], cwd=sdl, check=True)
+    events = sdl / "src/events/SDL_events.c"
+    events.parent.mkdir(parents=True)
+    events.write_text((ROOT / "deps/SDL/src/events/SDL_events.c").read_text())
+    for patch in sorted((ROOT / "patches/SDL").glob("*.patch")):
+        subprocess.run(["git", "apply", "--reverse", str(patch)], cwd=sdl, check=True)
     apply_patches("SDL", sdl)
     assert target.read_text() == source
     apply_patches("SDL", sdl)
