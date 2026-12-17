@@ -671,9 +671,8 @@ void DrawRandomScene(
 
 void WritePng(PixelBuffer const &buffer, const std::filesystem::path &path) {
   BLImage image;
-  BLResult result = image.create_from_data(buffer.width, buffer.height,
-      BL_FORMAT_PRGB32, const_cast<uint8_t *>(buffer.bytes.data()),
-      buffer.stride, BL_DATA_ACCESS_READ);
+  BLResult result = image.create_from_data_const(buffer.width, buffer.height,
+      BL_FORMAT_PRGB32, buffer.bytes.data(), buffer.stride);
   if (result != BL_SUCCESS) {
     throw std::runtime_error(
         fmt::format("failed to create image {}", PathForMessage(path)));

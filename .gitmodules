@@ -7,3 +7,4 @@
 [submodule "vendor/blend2d"]
 	path = vendor/blend2d
 	url = https://github.com/elementary-particle/blend2d.git
+	branch = dev

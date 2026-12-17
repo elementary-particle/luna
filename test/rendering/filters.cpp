@@ -17,13 +17,12 @@
 #include "render/skia/lua_canvas.h"
 
 using namespace luna::backend;
-namespace bl = luna::backend::blend2d;
 namespace sk = luna::backend::skia;
 void Require(bool b, const char *s) {
   if (!b)
     throw std::runtime_error(s);
 }
-filters::Bitmap Read(const bl::Image &image) {
+filters::Bitmap Read(const blend2d::Image &image) {
   filters::Bitmap out(image.image.width(), image.image.height());
   BLImageData d;
   Require(image.image.get_data(&d) == BL_SUCCESS, "read BL pixels");
@@ -41,8 +40,8 @@ filters::Bitmap Read(const sk::Image &image) {
       "read Skia pixels");
   return out;
 }
-bl::Image BLImageFrom(const filters::Bitmap &b) {
-  bl::Image out;
+blend2d::Image BLImageFrom(const filters::Bitmap &b) {
+  blend2d::Image out;
   out.image.create(b.width, b.height, BL_FORMAT_PRGB32);
   BLImageData d;
   out.image.make_mutable(&d);
@@ -88,7 +87,7 @@ template <class B> void LuaAPI(void (*bind_canvas)(lua_State *)) {
   lua_pop(L, 1);
   bind_canvas(L);
   auto *canvas = lua::New<typename B::Canvas>(L);
-  if constexpr (std::is_same_v<B, bl::Backend>)
+  if constexpr (std::is_same_v<B, blend2d::Backend>)
     canvas->Init(BLImage(24, 24, BL_FORMAT_PRGB32), BLFontManager());
   else
     canvas->set_surface(SkSurfaces::Raster(SkImageInfo::MakeN32Premul(24, 24)));
@@ -135,7 +134,7 @@ template <class B>
 filters::Bitmap Painted(
     bool layer, bool gradient, bool clipped, bool rounded = false) {
   typename B::Canvas canvas;
-  if constexpr (std::is_same_v<B, bl::Backend>)
+  if constexpr (std::is_same_v<B, blend2d::Backend>)
     canvas.Init(BLImage(32, 24, BL_FORMAT_PRGB32), BLFontManager());
   else
     canvas.set_surface(SkSurfaces::Raster(SkImageInfo::MakeN32Premul(32, 24)));
@@ -176,7 +175,7 @@ filters::Bitmap Painted(
 }
 template <class B> void CanvasTransfer() {
   typename B::Canvas source, target;
-  if constexpr (std::is_same_v<B, bl::Backend>) {
+  if constexpr (std::is_same_v<B, blend2d::Backend>) {
     source.Init(BLImage(2, 2, BL_FORMAT_PRGB32), BLFontManager());
     target.Init(BLImage(8, 8, BL_FORMAT_PRGB32), BLFontManager());
   } else {
@@ -276,13 +275,13 @@ int main() {
       }
     auto bi = BLImageFrom(fixture);
     auto si = SkImageFrom(fixture);
-    bl::Canvas bc;
+    blend2d::Canvas bc;
     bc.Init(BLImage(32, 24, BL_FORMAT_PRGB32), BLFontManager());
     sk::Canvas sc;
     sc.set_surface(SkSurfaces::Raster(SkImageInfo::MakeN32Premul(32, 24)));
     std::string error;
     auto testPixel = [&](const PixelFilter &f, const char *name) {
-      bl::Image bo;
+      blend2d::Image bo;
       sk::Image so;
       Require(bc.FilterImage(bi, f, &bo, &error), error.c_str());
       Require(sc.FilterImage(si, f, &so, &error), error.c_str());
@@ -300,13 +299,13 @@ int main() {
     p.matrix[19] = .3;
     testPixel(p, "mixed RGBA with bias");
     auto testImage = [&](ImageFilterSpec f, int tolerance, const char *name) {
-      ImageFilter<bl::Image> bf;
+      ImageFilter<blend2d::Image> bf;
       static_cast<ImageFilterSpec &>(bf) = f;
       bf.map = bi;
       ImageFilter<sk::Image> sf;
       static_cast<ImageFilterSpec &>(sf) = f;
       sf.map = si;
-      bl::Image bo;
+      blend2d::Image bo;
       sk::Image so;
       Require(bc.FilterImage(bi, bf, &bo, &error), error.c_str());
       Require(sc.FilterImage(si, sf, &so, &error), error.c_str());
@@ -385,19 +384,19 @@ int main() {
     for (bool layer : {false, true})
       for (bool gradient : {false, true})
         for (bool clipped : {false, true})
-          Compare(Painted<bl::Backend>(layer, gradient, clipped),
+          Compare(Painted<blend2d::Backend>(layer, gradient, clipped),
               Painted<sk::Backend>(layer, gradient, clipped), gradient ? 8 : 3,
               layer ? "filtered layer" : "filtered geometry");
-    Compare(Painted<bl::Backend>(false, false, true, true),
-        Painted<bl::Backend>(true, false, true, true), 2,
+    Compare(Painted<blend2d::Backend>(false, false, true, true),
+        Painted<blend2d::Backend>(true, false, true, true), 2,
         "Blend2D filtered rounded layer coverage");
     Compare(Painted<sk::Backend>(false, false, true, true),
         Painted<sk::Backend>(true, false, true, true), 2,
         "Skia filtered rounded layer coverage");
-    CanvasTransfer<bl::Backend>();
+    CanvasTransfer<blend2d::Backend>();
     CanvasTransfer<sk::Backend>();
     CPUReference();
-    LuaAPI<bl::Backend>(bl::BindCanvas);
+    LuaAPI<blend2d::Backend>(blend2d::BindCanvas);
     LuaAPI<sk::Backend>(sk::BindCanvas);
     std::puts("Filter tests passed");
   } catch (const std::exception &e) {

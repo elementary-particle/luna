@@ -128,8 +128,8 @@ bool Blend2dRenderer::LockFramebufferTexture() {
             static_cast<size_t>(window_->pixel_height));
     clear_locked_texture_ = false;
   }
-  if (framebuffer_.create_from_data(window_->pixel_width, window_->pixel_height,
-          BL_FORMAT_PRGB32, locked_texture_pixels_,
+  if (framebuffer_.create_from_data_mut(window_->pixel_width,
+          window_->pixel_height, BL_FORMAT_PRGB32, locked_texture_pixels_,
           locked_texture_pitch_) != BL_SUCCESS) {
     UnlockFramebufferTexture();
     SetFatalError("failed to create Blend2D framebuffer from locked texture");

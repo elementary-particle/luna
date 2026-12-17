@@ -227,7 +227,7 @@ BLBoxI ClipMaskBox(const StackEntry &entry) {
 
 BLBoxI DirtyBoundsForPath(const StackEntry &entry, const BLPath &device_path) {
   BLBox bounds_d{};
-  if (device_path.get_bounding_box(&bounds_d) != BL_SUCCESS) {
+  if (device_path.get_ink_bounding_box(&bounds_d) != BL_SUCCESS) {
     return entry.clip_box;
   }
   return IntersectBoxes(ExpandBoundingBox(bounds_d), entry.clip_box);
@@ -528,7 +528,7 @@ void Paint::SetFillStyle() { style = FillStyle{}; }
 
 void Paint::SetStrokeStyle(double stroke_width) {
   StrokeStyle stroke;
-  stroke.options.width = stroke_width;
+  stroke.options.set_width(static_cast<float>(stroke_width));
   style = std::move(stroke);
 }
 
