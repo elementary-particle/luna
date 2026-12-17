@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The library behaves like a normal app: the system bars stay visible and
+         the content is padded by their insets. -->
+    <style name="LunaLauncher" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/luna_background</item>
+    </style>
+    <!-- Only a running game takes the whole screen. -->
+    <style name="LunaGame" parent="@android:style/Theme.Material.NoActionBar.Fullscreen" />
+</resources>

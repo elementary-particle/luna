@@ -7,6 +7,7 @@ import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
 import android.view.WindowInsets;
@@ -33,6 +34,12 @@ public final class LauncherActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         library = new GameLibrary(this);
+        // The library keeps the system bars visible; only the game activity goes
+        // immersive. Draw behind the bars so API 35's edge-to-edge enforcement and
+        // older versions pad the content through the insets listener below.
+        if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(false);
+        else getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
         ScrollView scroll = new ScrollView(this);
@@ -133,6 +140,7 @@ public final class LauncherActivity extends Activity {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         intent.setType("*/*");
+        intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         try { startActivityForResult(intent, ARCHIVE); }
         catch (ActivityNotFoundException error) { showError(getString(R.string.no_file_picker)); }
@@ -150,9 +158,14 @@ public final class LauncherActivity extends Activity {
             }
             return;
         }
-        if (request != ARCHIVE || result != RESULT_OK || data == null || data.getData() == null) return;
+        if (request != ARCHIVE || result != RESULT_OK || data == null) return;
+        java.util.ArrayList<android.net.Uri> selected = new java.util.ArrayList<>();
+        if (data.getClipData() != null) {
+            for (int i = 0; i < data.getClipData().getItemCount(); i++) selected.add(data.getClipData().getItemAt(i).getUri());
+        } else if (data.getData() != null) selected.add(data.getData());
+        if (selected.isEmpty()) return;
         runWork(getString(R.string.importing_game), () -> {
-            GameLibrary.Game game = library.importGame(data.getData(), name -> {
+            GameLibrary.Game game = library.importGame(selected, name -> {
                 long now = android.os.SystemClock.uptimeMillis();
                 if (now - lastProgress > 250) {
                     lastProgress = now;
@@ -189,7 +202,9 @@ public final class LauncherActivity extends Activity {
             LinearLayout row = new LinearLayout(this);
             row.addView(button(getString(R.string.play), () -> {
                 if (game.document == null) play(game.root);
-                else startActivity(gameIntent().putExtra(LunaActivity.EXTRA_PACKAGE_URI, game.document.toString()));
+                else startActivity(gameIntent().putExtra(LunaActivity.EXTRA_PACKAGE_URI, game.document.toString())
+                        .putStringArrayListExtra(LunaActivity.EXTRA_COMPANION_NAMES, game.companionNames)
+                        .putStringArrayListExtra(LunaActivity.EXTRA_COMPANION_URIS, game.companionUris));
             }), new LinearLayout.LayoutParams(0, dp(52), 1));
             if (!game.external) row.addView(button(getString(R.string.remove), () -> new AlertDialog.Builder(this)
                 .setTitle(getString(R.string.remove_title, game.name))
@@ -206,7 +221,7 @@ public final class LauncherActivity extends Activity {
     }
 
     private String renderer() {
-        return getSharedPreferences("settings", MODE_PRIVATE).getString("renderer", "blend2d");
+        return getSharedPreferences("settings", MODE_PRIVATE).getString("renderer", "skia");
     }
 
     private String rendererLabel() {

@@ -19,6 +19,7 @@ android {
             cmake {
                 // Keep native rendering optimized even in the installable debug APK.
                 arguments '-DANDROID_STL=c++_shared', '-DCMAKE_BUILD_TYPE=Release'
+                arguments "-DLUNA_ENABLE_TRACY=${providers.gradleProperty('lunaTracy').getOrElse('OFF')}"
                 targets 'main'
             }
         }

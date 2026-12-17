@@ -15,10 +15,12 @@ import java.util.function.Consumer;
 /** Imports SAF documents into native-readable storage, publishing only complete copies. */
 final class GameLibrary {
     static final class Game {
-        final File directory, root;
+        final File directory;
+        File root;
         final String name, kind;
         final boolean external;
         Uri document;
+        ArrayList<String> companionNames = new ArrayList<>(), companionUris = new ArrayList<>();
         Game(File directory, String name, String kind) {
             this(directory, name, kind, false);
         }
@@ -52,7 +54,8 @@ final class GameLibrary {
             JSONObject info = new JSONObject(new String(Files.readAllBytes(metadata.toPath()), StandardCharsets.UTF_8));
             if (!"archive".equals(info.getString("kind"))) continue;
             Game game = new Game(entry, info.getString("name"), "archive");
-            if (game.root.exists()) games.add(game);
+            game.root = new File(entry, info.optString("root", "game.luna"));
+            if (BundleIndex.hasManifest(game.root)) games.add(game);
         }
         for (File root : ExternalGames.scan(externalDirectory())) {
             games.add(new Game(root, root.getName(), "archive", true));
@@ -100,6 +103,7 @@ final class GameLibrary {
                     DocumentsContract.getTreeDocumentId(tree));
             String[] columns = { DocumentsContract.Document.COLUMN_DOCUMENT_ID,
                     DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE };
+            List<Game> candidates = new ArrayList<>();
             try (Cursor cursor = context.getContentResolver().query(children, columns, null, null, null)) {
                 if (cursor == null) throw new IOException(context.getString(R.string.cannot_read_folder));
                 while (cursor.moveToNext()) {
@@ -108,8 +112,22 @@ final class GameLibrary {
                             DocumentsContract.Document.MIME_TYPE_DIR.equals(cursor.getString(2))) continue;
                     Game game = new Game(null, name, "archive", true);
                     game.document = DocumentsContract.buildDocumentUriUsingTree(tree, cursor.getString(0));
-                    games.add(game);
+                    candidates.add(game);
                 }
+            }
+            for (Game game : candidates) {
+                try (android.os.ParcelFileDescriptor fd = context.getContentResolver().openFileDescriptor(game.document, "r")) {
+                    if (fd == null) continue;
+                    try (FileInputStream input = new android.os.ParcelFileDescriptor.AutoCloseInputStream(fd)) {
+                        if (!BundleIndex.hasManifest(input.getChannel())) continue;
+                    }
+                } catch (IOException | RuntimeException error) { continue; }
+                for (Game companion : candidates) {
+                    if (companion == game) continue;
+                    game.companionNames.add(companion.name);
+                    game.companionUris.add(companion.document.toString());
+                }
+                games.add(game);
             }
         } catch (Exception error) {
             folderError = context.getString(R.string.linked_folder_unavailable);
@@ -127,32 +145,44 @@ final class GameLibrary {
         return directory;
     }
 
-    Game importGame(Uri uri, Consumer<String> progress) throws Exception {
+    Game importGame(List<Uri> uris, Consumer<String> progress) throws Exception {
         mkdir(home);
         File staging = new File(home, ".import-" + UUID.randomUUID());
         mkdir(staging);
         try {
-            String name = displayName(uri);
-            Game game = new Game(staging, name, "archive");
-            progress.accept(name);
-            try (InputStream input = context.getContentResolver().openInputStream(uri)) {
-                if (input == null) throw new IOException(context.getString(R.string.cannot_open_bundle));
-                byte[] header = new byte[8];
-                try { new DataInputStream(input).readFully(header); }
-                catch (EOFException error) { throw new IOException(context.getString(R.string.invalid_bundle)); }
-                if (!Arrays.equals(header, "LUNAPACK".getBytes(StandardCharsets.US_ASCII))) {
-                    throw new IOException(context.getString(R.string.choose_luna_bundle));
-                }
-                try (OutputStream output = new FileOutputStream(game.root)) {
+            String main = null;
+            Set<String> names = new HashSet<>();
+            for (Uri uri : uris) {
+                String name = displayName(uri);
+                if (name.startsWith(".") || name.contains("/") || name.contains("\\") ||
+                        !name.toLowerCase(Locale.ROOT).endsWith(".luna") || !names.add(name))
+                    throw new IOException("Select bundles with distinct filenames.");
+                progress.accept(name);
+                File outputFile = new File(staging, name);
+                try (InputStream input = context.getContentResolver().openInputStream(uri);
+                     OutputStream output = new FileOutputStream(outputFile)) {
+                    if (input == null) throw new IOException(context.getString(R.string.cannot_open_bundle));
+                    byte[] header = new byte[8];
+                    new DataInputStream(input).readFully(header);
+                    if (!Arrays.equals(header, "LUNAPACK".getBytes(StandardCharsets.US_ASCII)))
+                        throw new IOException(context.getString(R.string.invalid_bundle));
                     output.write(header);
                     copy(input, output);
                 }
+                if (BundleIndex.hasManifest(outputFile)) {
+                    if (main != null) throw new IOException("Select one main bundle and its resource bundles.");
+                    main = name;
+                }
             }
-            JSONObject info = new JSONObject().put("name", name).put("kind", "archive");
+            if (main == null) throw new IOException("No bundle contains game.json.");
+            String name = main;
+            JSONObject info = new JSONObject().put("name", name).put("kind", "archive").put("root", main);
             Files.write(new File(staging, "game-info.json").toPath(), info.toString().getBytes(StandardCharsets.UTF_8));
             File destination = new File(home, UUID.randomUUID().toString());
             if (!staging.renameTo(destination)) throw new IOException(context.getString(R.string.cannot_finish_import));
-            return new Game(destination, name, "archive");
+            Game game = new Game(destination, name, "archive");
+            game.root = new File(destination, main);
+            return game;
         } finally {
             remove(staging);
         }
