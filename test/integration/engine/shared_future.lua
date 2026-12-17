@@ -1,0 +1,18 @@
+local l = require('luna')
+local p = l.fs.game:read('ABeeZee-Regular.ttf')
+local first, second
+local consumed = l.make_event()
+l.start(function()
+  first = assert(l.await(p))
+  consumed:signal()
+end)
+l.start(function()
+  second = assert(l.await(p))
+  consumed:signal()
+end)
+l.start(function()
+  while not first or not second do l.wait(consumed) end
+  assert(first == second)
+  collectgarbage()
+  assert(p:result() == first)
+end)

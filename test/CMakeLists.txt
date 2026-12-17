@@ -1,59 +1,64 @@
-# Test suites share a flat source layout and stable executable names.
+# Executable names and output locations remain stable for local tooling.
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
-add_custom_target(luna_behavior_tests)
-add_custom_target(luna_rendering_tests)
+add_custom_target(luna_tests)
+foreach(suite behavior rendering integration fuzz)
+  add_custom_target(luna_${suite}_tests)
+  if(NOT suite STREQUAL "fuzz")
+    add_dependencies(luna_tests luna_${suite}_tests)
+  endif()
+endforeach()
 
-function(luna_register_test target suite)
-  add_test(NAME ${target} COMMAND ${target})
-  set_tests_properties(${target} PROPERTIES
-    LABELS "${suite}" TIMEOUT 60
-    WORKING_DIRECTORY "${PROJECT_BINARY_DIR}")
-  add_dependencies(luna_${suite}_tests ${target})
-  # Several existing tests use assert for both checks and Lua calls.
+# The same runtime policy applies to executables and script-driven tests.
+function(luna_add_test name suite)
+  cmake_parse_arguments(TEST "" "TIMEOUT" "COMMAND" ${ARGN})
+  if(TEST_UNPARSED_ARGUMENTS OR NOT TEST_COMMAND)
+    message(FATAL_ERROR "Invalid test registration for ${name}: ${ARGN}")
+  endif()
+  if(NOT TEST_TIMEOUT)
+    set(TEST_TIMEOUT 60)
+  endif()
+  set(work "${PROJECT_BINARY_DIR}/test-work/${name}")
+  file(MAKE_DIRECTORY "${work}")
+  add_test(NAME ${name} COMMAND ${TEST_COMMAND})
+  set_tests_properties(${name} PROPERTIES LABELS "${suite}"
+    TIMEOUT ${TEST_TIMEOUT} WORKING_DIRECTORY "${work}")
+endfunction()
+
+function(luna_test_executable target)
+  target_include_directories(${target} PRIVATE "${PROJECT_SOURCE_DIR}/test/support")
+  # Existing checks and some exercised calls use assert, including in Release.
   if(MSVC)
     target_compile_options(${target} PRIVATE /UNDEBUG)
   else()
     target_compile_options(${target} PRIVATE -UNDEBUG)
   endif()
+  target_link_libraries(${target} PRIVATE luna_build_options)
 endfunction()
 
-include(behavior.cmake)
-if(LUNA_BUILD_RENDERING_TESTS AND LUNA_BACKEND_BLEND2D)
-  add_executable(luna_blend2d_jit_masks_test blend2d_jit_masks.cpp)
-  target_link_libraries(luna_blend2d_jit_masks_test PRIVATE blend2d::blend2d)
-  luna_register_test(luna_blend2d_jit_masks_test rendering)
-  add_executable(luna_blend2d_layer_coordinates_test
-    blend2d_layer_coordinates.cpp
-    ${PROJECT_SOURCE_DIR}/src/blend2d/canvas.cpp
-    ${PROJECT_SOURCE_DIR}/src/blend2d/shader.cpp
-    ${PROJECT_SOURCE_DIR}/src/blend2d/region.cpp
-    ${PROJECT_SOURCE_DIR}/src/blend2d/enums.cpp)
-  target_include_directories(luna_blend2d_layer_coordinates_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
-  target_link_libraries(luna_blend2d_layer_coordinates_test PRIVATE blend2d::blend2d luajit::lib)
-  luna_register_test(luna_blend2d_layer_coordinates_test rendering)
-endif()
+function(luna_register_test target suite)
+  luna_test_executable(${target})
+  luna_add_test(${target} ${suite} COMMAND $<TARGET_FILE:${target}> ${ARGN})
+  add_dependencies(luna_${suite}_tests ${target})
+endfunction()
+
+add_subdirectory(behavior)
 if(LUNA_BUILD_RENDERING_TESTS)
-  if(LUNA_BACKEND_SKIA AND LUNA_BACKEND_BLEND2D)
-    include(rendering.cmake)
-  else()
-    message(STATUS "Rendering tests require both Skia and Blend2D; skipping")
+  add_subdirectory(rendering)
+endif()
+if(LUNA_BUILD_INTEGRATION_TESTS)
+  add_subdirectory(integration)
+endif()
+if(LUNA_ENABLE_RENDER_PARITY_TEST)
+  if(NOT LUNA_BUILD_RENDERING_TESTS OR NOT LUNA_BACKEND_SKIA OR NOT LUNA_BACKEND_BLEND2D)
+    message(FATAL_ERROR "Render parity requires rendering tests and both backends")
   endif()
+  set_target_properties(luna_render_parity PROPERTIES EXCLUDE_FROM_ALL FALSE)
+  luna_register_test(luna_render_parity fuzz TIMEOUT 600)
+  add_dependencies(luna_tests luna_fuzz_tests)
 endif()
 
-# Exercise the real engine with SDL's dummy drivers on Linux.
-if(LUNA_BUILD_APP AND LUNA_BUILD_RENDERING_TESTS AND LUNA_BACKEND_BLEND2D
-    AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
-  add_test(NAME luna_engine_test COMMAND ${CMAKE_COMMAND}
-    -DLUNA_APP=$<TARGET_FILE:luna>
-    -DLUNA_FONT=${CMAKE_CURRENT_SOURCE_DIR}/assets/ABeeZee-Regular.ttf
-    -P ${CMAKE_CURRENT_SOURCE_DIR}/engine.cmake)
-  set_tests_properties(luna_engine_test PROPERTIES LABELS rendering TIMEOUT 60
-    WORKING_DIRECTORY "${PROJECT_BINARY_DIR}")
-  add_dependencies(luna_rendering_tests luna)
-endif()
-
-# Manual CPU kernel timing tool; not a pass/fail performance test.
-if(LUNA_BUILD_RENDERING_TESTS)
-  add_executable(luna_filters_bench filters_bench.cpp)
-  target_include_directories(luna_filters_bench PRIVATE ${PROJECT_SOURCE_DIR}/src)
-endif()
+# Explicit targets only: benchmarks are never CTest pass/fail checks.
+add_executable(luna_filters_bench EXCLUDE_FROM_ALL benchmarks/filters.cpp)
+target_link_libraries(luna_filters_bench PRIVATE luna_build_options)
+add_executable(luna_package_bench EXCLUDE_FROM_ALL benchmarks/package.cpp)
+target_link_libraries(luna_package_bench PRIVATE luna_files)

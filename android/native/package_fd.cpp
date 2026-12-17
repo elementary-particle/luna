@@ -1,10 +1,11 @@
 #include "package_fd.h"
-#include "package_file_source.h"
+#include "fs/package_file_source.h"
 #include <algorithm>
 #include <cerrno>
 #include <cstring>
 #include <fcntl.h>
 #include <limits>
+#include <map>
 #include <stdexcept>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -99,6 +100,43 @@ private:
   std::shared_ptr<Descriptor> fd_;
   FileInfo info_;
 };
+class CompanionSource final : public FileSource {
+public:
+  explicit CompanionSource(const std::vector<std::pair<std::string, int>> &files) {
+    for (const auto &[name, fd] : files) {
+      if (name.empty() || name == "." || name == ".." ||
+          name.find_first_of("/\\:") != std::string::npos || name.find('\0') != std::string::npos ||
+          sources_.contains(name)) throw std::runtime_error("Invalid companion bundle name");
+      sources_.emplace(name, std::make_shared<DescriptorSource>(fd));
+    }
+  }
+  std::string_view DebugName() const noexcept override { return "android-companions"; }
+  FileStatus Stat(std::string_view path, FileInfo *out) override {
+    auto source = Find(path);
+    if (!source) return Missing(path);
+    auto status = source->Stat(path, out);
+    if (status) out->path = path;
+    return status;
+  }
+  FileStatus List(std::string_view path, std::vector<FileInfo> *) override { return Missing(path); }
+  FileStatus OpenFile(std::string_view path, const ReadOptions &options, std::unique_ptr<FileStream> *out) override {
+    auto source = Find(path);
+    return source ? source->OpenFile(path, options, out) : Missing(path);
+  }
+  FileStatus MapFile(std::string_view path, const ReadOptions &options, MappedFile *out) override {
+    auto source = Find(path);
+    return source ? source->MapFile(path, options, out) : Missing(path);
+  }
+private:
+  std::shared_ptr<DescriptorSource> Find(std::string_view path) {
+    auto it = sources_.find(path);
+    return it == sources_.end() ? nullptr : it->second;
+  }
+  static FileStatus Missing(std::string_view path) {
+    return FileStatus::Error(FileStatusCode::kNotFound, "open", std::string(path), "Companion bundle not found");
+  }
+  std::map<std::string, std::shared_ptr<DescriptorSource>, std::less<>> sources_;
+};
 } // namespace
 std::shared_ptr<file::FileSource> OpenAndroidPackage(int fd, bool prefer_mapping) {
   DescriptorSource source(fd);
@@ -108,5 +146,8 @@ std::shared_ptr<file::FileSource> OpenAndroidPackage(int fd, bool prefer_mapping
   auto status = file::OpenPackageFileSource(source, "bundle", options, &package);
   if (!status) throw std::runtime_error(status.message());
   return package;
+}
+std::shared_ptr<file::FileSource> OpenAndroidCompanions(const std::vector<std::pair<std::string, int>> &files) {
+  return std::make_shared<CompanionSource>(files);
 }
 } // namespace luna

@@ -10,8 +10,10 @@ public final class ExternalGamesTest {
     public static void main(String[] args) throws Exception {
         Path root = Files.createTempDirectory("luna-external-test");
         try {
-            Files.write(root.resolve("game.luna"), new byte[] {1, 2, 3});
-            Files.write(root.resolve("UPPER.LUNA"), new byte[] {4});
+            Files.copy(Path.of(args[0]), root.resolve("game.luna"));
+            Files.copy(Path.of(args[0]), root.resolve("UPPER.LUNA"));
+            Files.copy(Path.of(args[1]), root.resolve("resources.luna"));
+            Files.write(root.resolve("invalid.luna"), new byte[] {4});
             Files.write(root.resolve(".hidden.luna"), new byte[0]);
             Files.write(root.resolve("notes.txt"), new byte[0]);
             Files.createDirectory(root.resolve("loose"));
@@ -27,7 +29,7 @@ public final class ExternalGamesTest {
             if (!ExternalGames.scan(root.resolve("missing").toFile()).isEmpty()) throw new AssertionError("missing storage");
             Files.delete(root.resolve("game.luna"));
             if (ExternalGames.scan(root.toFile()).stream().anyMatch(f -> f.getName().equals("game.luna"))) throw new AssertionError("stale entry");
-            if (Files.readAllBytes(root.resolve("UPPER.LUNA"))[0] != 4) throw new AssertionError();
+            if (Files.readAllBytes(root.resolve("UPPER.LUNA"))[0] != 76) throw new AssertionError();
             System.out.println("External game scan tests passed");
         } finally {
             try (var paths = Files.walk(root)) {

@@ -15,7 +15,7 @@ final class ExternalGames {
         for (File child : children) {
             if (child.getName().startsWith(".") || Files.isSymbolicLink(child.toPath())) continue;
             if (child.isFile() && child.getName().toLowerCase(Locale.ROOT).endsWith(".luna")) {
-                games.add(child);
+                if (BundleIndex.hasManifest(child)) games.add(child);
             }
         }
         return games;

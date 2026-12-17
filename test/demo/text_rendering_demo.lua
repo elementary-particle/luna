@@ -1,7 +1,25 @@
 local luna = require("luna")
+local function poll_events()
+  local w,h=luna.window_size()
+  local scale=math.min(w/1560,h/960)
+  local events=luna.input.poll_events()
+  for _,e in ipairs(events) do
+    if e.x and e.y then e.x,e.y=(e.x-(w-1560*scale)/2)/scale,(e.y-(h-960*scale)/2)/scale end
+  end
+  return events
+end
+local function present_canvas(source)
+  local frame=luna.acquire_frame()
+  if not frame then return false end
+  local w,h=frame:size()
+  local sw,sh=source:size()
+  local scale=math.min(w/sw,h/sh)
+  frame:clear(0xff000000)
+  frame:draw_canvas(source,(w-sw*scale)/2,(h-sh*scale)/2,sw*scale,sh*scale)
+  luna.present(frame)
+  return true
+end
 
-luna.set_window_size(1560, 960)
-luna.set_frame_time(1 / 60)
 
 local function font_path()
   return "assets/ABeeZee-Regular.ttf"
@@ -597,17 +615,20 @@ local function main()
   await_promise(luna.assets:font(luna.fs.game:ref(font_path())))
   fonts = compile_fonts(luna.window)
   scene = build_scene(luna.window)
+  local display=luna.make_canvas(1560,960)
+  draw_scene(display)
+  local pending=true
 
   while true do
-    local events = luna.input.poll_events()
+    local events = poll_events()
     for _, event in ipairs(events) do
-      if event.type == "quit" then
-        return
-      end
+      if event.type == "quit" then return end
+      if event.type == "window_changed" or event.type == "window_redraw" then pending=true end
     end
 
-    draw_scene(luna.window)
-    luna.next_frame()
+    if pending then pending=not present_canvas(display) end
+    if pending then luna.wait(luna.input_event,luna.display_event)
+    else luna.wait(luna.input_event) end
   end
 end
 

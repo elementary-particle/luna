@@ -26,27 +26,14 @@ set(SDLMIXER_TESTS OFF CACHE BOOL "" FORCE)
 set(SDLMIXER_EXAMPLES OFF CACHE BOOL "" FORCE)
 add_subdirectory("${DEPS}/SDL_mixer" mixer EXCLUDE_FROM_ALL)
 add_subdirectory("${DEPS}/fmt" fmt EXCLUDE_FROM_ALL)
-add_library(luna_lz4 STATIC "${DEPS}/lz4/lib/lz4.c")
-target_include_directories(luna_lz4 PUBLIC "${DEPS}/lz4/lib")
+include(Lz4.cmake)
 set(ASMJIT_DIR "${LUNA_ROOT}/vendor/asmjit" CACHE PATH "" FORCE)
 set(BLEND2D_STATIC ON CACHE BOOL "" FORCE)
 set(BLEND2D_NO_STDCXX OFF CACHE BOOL "" FORCE)
 add_subdirectory("${LUNA_ROOT}/vendor/blend2d" blend2d EXCLUDE_FROM_ALL)
 include(LuaJIT.cmake)
-file(READ "${LUNA_ROOT}/src/backend/helper.lua" BACKEND_HELPER_LUA)
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${LUNA_ROOT}/src/backend/helper.lua")
-configure_file("${LUNA_ROOT}/src/backend/lua_helper.cpp.in" lua_helper.cpp @ONLY)
-set(SOURCES engine factory input_system log lua_json mixer file_vfs package_file_source
-    native_file_source_linux renderer_interface renderer_factory vfs
-    blend2d/canvas blend2d/enums blend2d/font_manager blend2d/path blend2d/region
-    blend2d/renderer blend2d/shader blend2d/text)
-list(TRANSFORM SOURCES PREPEND "${LUNA_ROOT}/src/")
-list(TRANSFORM SOURCES APPEND ".cpp")
-add_library(main SHARED main.cpp package_fd.cpp ${SOURCES} "${CMAKE_CURRENT_BINARY_DIR}/lua_helper.cpp")
-target_include_directories(main PRIVATE "${LUNA_ROOT}/src" "${LUNA_ROOT}/vendor/tracy")
-target_compile_definitions(main PRIVATE LUNA_HAVE_BACKEND_BLEND2D=1)
-target_link_libraries(main PRIVATE SDL3::SDL3 SDL3_mixer::SDL3_mixer
-    fmt::fmt luna_lz4 luna_luajit blend2d::blend2d log android)
+add_library(luajit::lib ALIAS luna_luajit)
+option(LUNA_ENABLE_TRACY "Enable Tracy profiling in the Android runtime" OFF)
 
 # Skia uses the same pinned vcpkg overlay as the desktop build. Dependencies are
 # prepared separately so Gradle never downloads or compiles them at configure time.
@@ -88,16 +75,12 @@ foreach(SKIA_TARGET IN LISTS SKIA_IMPORTED_TARGETS)
     endforeach()
   endif()
 endforeach()
-target_compile_definitions(main PRIVATE LUNA_HAVE_BACKEND_SKIA=1 SK_RELEASE)
-target_sources(main PRIVATE
-  "${LUNA_ROOT}/src/skia/canvas.cpp"
-  "${LUNA_ROOT}/src/skia/enums.cpp"
-  "${LUNA_ROOT}/src/skia/font_manager.cpp"
-  "${LUNA_ROOT}/src/skia/path.cpp"
-  "${LUNA_ROOT}/src/skia/renderer.cpp"
-  "${LUNA_ROOT}/src/skia/shader.cpp"
-  "${LUNA_ROOT}/src/skia/text.cpp"
-  "${LUNA_ROOT}/src/skia/vma.cpp")
-target_link_libraries(main PRIVATE Vulkan::Headers GPUOpen::VulkanMemoryAllocator
-  unofficial::skia::skia unofficial::skia::modules::skparagraph
-  unofficial::skia::modules::skunicode_icu)
+
+set(LUNA_BUILD_APP ON)
+set(LUNA_BACKEND_BLEND2D ON)
+set(LUNA_BACKEND_SKIA ON)
+add_subdirectory("${LUNA_ROOT}/src" luna EXCLUDE_FROM_ALL)
+target_compile_definitions(luna_render_skia PUBLIC SK_RELEASE)
+
+add_library(main SHARED main.cpp package_fd.cpp)
+target_link_libraries(main PRIVATE luna_runtime log android)

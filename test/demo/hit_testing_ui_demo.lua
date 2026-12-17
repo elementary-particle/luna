@@ -1,7 +1,30 @@
 local luna = require("luna")
+local function poll_events()
+  local w,h=luna.window_size()
+  local scale=math.min(w/1480,h/920)
+  local events=luna.input.poll_events()
+  for _,e in ipairs(events) do
+    if e.x and e.y then e.x,e.y=(e.x-(w-1480*scale)/2)/scale,(e.y-(h-920*scale)/2)/scale end
+  end
+  return events
+end
+local function present_canvas(source)
+  local frame=luna.acquire_frame()
+  if not frame then return false end
+  local w,h=frame:size()
+  local sw,sh=source:size()
+  local scale=math.min(w/sw,h/sh)
+  frame:clear(0xff000000)
+  frame:draw_canvas(source,(w-sw*scale)/2,(h-sh*scale)/2,sw*scale,sh*scale)
+  luna.present(frame)
+  return true
+end
 
-luna.set_window_size(1480, 920)
-luna.set_frame_time(1 / 120)
+
+local function wait_frame()
+  local _, timer = luna.after(1 / 120)
+  luna.wait(timer)
+end
 
 local function font_path()
   return "assets/ABeeZee-Regular.ttf"
@@ -627,20 +650,22 @@ end
 local function pump_events()
   state.click = false
 
-  for _, event in ipairs(luna.input.poll_events()) do
+  for _, event in ipairs(poll_events()) do
     if event.type == "quit" then
       return false
     end
 
-    if event.type == "mouse_motion" then
+    if event.type == "mouse_motion" or event.type == "finger_motion" then
       state.mouse_x = event.x
       state.mouse_y = event.y
-    elseif event.type == "mouse_button_down" and event.button == "left" then
+    elseif event.type == "finger_down"
+        or (event.type == "mouse_button_down" and event.button == "left") then
       state.mouse_x = event.x
       state.mouse_y = event.y
       state.mouse_down = true
       state.click = true
-    elseif event.type == "mouse_button_up" and event.button == "left" then
+    elseif event.type == "finger_up" or event.type == "finger_canceled"
+        or (event.type == "mouse_button_up" and event.button == "left") then
       state.mouse_x = event.x
       state.mouse_y = event.y
       state.mouse_down = false
@@ -655,14 +680,17 @@ local function main()
   fonts = compile_fonts(luna.window)
   shapes = build_shapes(luna.window)
   paragraph_cache = {}
+  local display=luna.make_canvas(1480,920)
+  draw_scene(display);present_canvas(display)
 
   while true do
     if not pump_events() then
+
       return
     end
 
-    draw_scene(luna.window)
-    luna.next_frame()
+    draw_scene(display);present_canvas(display)
+    wait_frame()
   end
 end
 

@@ -1,0 +1,16 @@
+local l = require('luna')
+local slow = false
+l.start(function()
+  local _, alarm = l.after(0.2)
+  l.wait(alarm)
+  slow = true
+end)
+l.start(function()
+  local start = l.now()
+  local _, alarm = l.after(0.05)
+  l.wait(alarm)
+  assert(not slow, 'independent timer fired early')
+  assert(l.now() - start < 0.5, 'short timer took too long')
+  local blob = assert(l.await(l.fs.game:read('independent_signals.lua')))
+  assert(#blob:string() > 0 and not slow, 'asset completion waited for another timer')
+end)

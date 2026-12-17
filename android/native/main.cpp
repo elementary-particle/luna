@@ -2,7 +2,7 @@
 #include <SDL3/SDL_main.h>
 #include <android/log.h>
 #include <filesystem>
-#include "engine.h"
+#include "runtime/engine.h"
 #include "package_fd.h"
 #include "log.h"
 
@@ -20,7 +20,11 @@ int main(int argc, char **argv) {
     // Scope the engine so audio/SDL and worker threads shut down before logging.
     std::unique_ptr<luna::Engine> engine;
     if (argc >= 3 && std::string_view(argv[1]) == "--package-fd") {
-      engine = std::make_unique<luna::Engine>(luna::OpenAndroidPackage(std::stoi(argv[2])));
+      if ((argc - 3) % 2 != 0) throw std::runtime_error("Invalid companion arguments");
+      std::vector<std::pair<std::string, int>> companions;
+      for (int i = 3; i < argc; i += 2) companions.emplace_back(argv[i], std::stoi(argv[i + 1]));
+      engine = std::make_unique<luna::Engine>(luna::OpenAndroidPackage(std::stoi(argv[2])), "",
+          luna::OpenAndroidCompanions(companions));
     } else {
       engine = std::make_unique<luna::Engine>(std::filesystem::path(argv[1]), "");
     }

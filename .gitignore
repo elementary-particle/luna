@@ -5,6 +5,10 @@
 /build
 /vendor/luajit
 
+# Python tooling
+__pycache__/
+*.pyc
+
 # C/C++ build outputs
 /bin
 /obj

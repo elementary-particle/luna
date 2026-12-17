@@ -1,0 +1,6 @@
+local l=require('luna')
+l.start(function()
+  assert(l.acquire_frame())
+  local _,turn=l.after(0);l.wait(turn)
+  error('must not resume an unfinished frame')
+end)
