@@ -103,5 +103,6 @@ you trust. Bundles contain executable Lua code.
 | Animate, resize or fit a scene to a window | [Frames and layout](docs/presentation.md) |
 | Draw shapes, images and text | [Canvas](docs/canvas.md) · [Filters](docs/filters.md) |
 | Load assets, save progress or play music | [Files and assets](docs/fs-assets.md) · [Audio](docs/audio.md) |
+| Make and cancel HTTP or HTTPS requests | [HTTP](docs/http.md) |
 | Split a game across bundles | [Manifests and packaging](docs/game-archive.md) · [Binary format](docs/archive-format.md) |
 | Change the engine or add a regression | [Source map and lifecycle](docs/architecture.md) · [Testing](docs/testing.md) |

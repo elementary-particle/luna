@@ -1,6 +1,11 @@
 {
   "dependencies": [
     "cli11",
+    {
+      "name": "curl",
+      "default-features": false,
+      "features": ["ssl"]
+    },
     "lz4",
     "fmt",
     {

@@ -94,6 +94,10 @@ the game reads. Keep the originals until you verify the recovered save.
 Only run trusted games. Linking or importing controls how bundles are opened.
 It does not sandbox Lua code.
 
+Games can make [HTTP and HTTPS requests](../docs/http.md) without a prompt.
+Both debug and release APKs request Internet access and allow cleartext
+HTTP. Use HTTPS for downloads that need integrity or privacy.
+
 ## Build the APK
 
 These steps target a Linux x86-64 build host. Install JDK 17, Python 3.12+,
@@ -119,10 +123,16 @@ and applies the [SDL patches](patches/SDL). Rerun it after changing the
 pins or patches. SDL's Java and native sources come from the same checkout.
 LuaJIT, Blend2D and AsmJit use the repository submodules.
 
-[`prepare-skia.py`](prepare-skia.py) builds static Skia dependencies under
+[`prepare-skia.py`](prepare-skia.py) builds static Skia, curl and OpenSSL dependencies under
 `deps/skia-installed` using the project's vcpkg overlay. The first run also
 builds codecs, ICU and HarfBuzz. You can prepare an individual ABI with
 `--abi arm64-v8a` or `--abi x86_64`. The default APK needs both.
+
+The native HTTP client verifies HTTPS with the Mozilla root certificates
+from [curl's CA extract](https://curl.se/docs/caextract.html) (MPL 2.0).
+The build embeds the PEM file prepared by `prepare.py`. Refresh the dated
+URL and SHA-256 in `dependencies.json` when updating the bundle, rerun
+`prepare.py` and rebuild both ABIs. No runtime download is required.
 
 After preparing dependencies you can also open `android/` in Android Studio.
 The [Gradle configuration](app/build.gradle) uses optimized Release native

@@ -1,5 +1,11 @@
 [
   {
+    "name": "mozilla-ca",
+    "url": "https://curl.se/ca/cacert-2026-12-03.pem",
+    "sha256": "e356a5219f234da64b8589947e3a6f1ed9fc0906358c8d354d804bf3c0ff2f12",
+    "file": "cacert.pem"
+  },
+  {
     "name": "SDL",
     "url": "https://codeload.github.com/libsdl-org/SDL/tar.gz/refs/tags/release-3.4.2",
     "sha256": "515ee4ad6e910e0ad8d8bbccb24ac52dd16c419e23eea3fb83541d20130c7aaa"

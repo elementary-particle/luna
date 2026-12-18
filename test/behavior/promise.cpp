@@ -89,6 +89,32 @@ int main() {
   fixture.Run("assert(consumers == 0)");
   fixture.RunReady();
   assert(!fixture.scheduler.HasTasks());
+  // External executors share IDs, completion events and result retention with
+  // worker jobs. A cancellation request must reach the executor only once.
+  int cancellations = 0;
+  const auto id = promises.Create(state, [&] { ++cancellations; });
+  lua_setglobal(state, "external");
+  fixture.Run(R"(
+    assert(external:cancel() and not external:cancel())
+    assert(not external:poll())
+    luna.start(function()
+      local result, err = luna.await(external)
+      assert(result == nil and err.code == "cancelled")
+    end)
+  )");
+  fixture.RunReady();
+  assert(cancellations == 1 && fixture.scheduler.HasTasks());
+  lua_pushnil(state);
+  lua_newtable(state);
+  lua_pushliteral(state, "cancelled");
+  lua_setfield(state, -2, "code");
+  promises.Settle(state, id, 2, false);
+  lua_pushliteral(state, "late completion");
+  promises.Settle(state, id, 1, true);
+  assert(lua_gettop(state) == 0);
+  fixture.RunReady();
+  assert(!fixture.scheduler.HasTasks());
+  fixture.Run("assert(not external:cancel() and not select(2, external:poll()))");
   fixture.Run(R"(
     assert(consumers == 2)
     collectgarbage()

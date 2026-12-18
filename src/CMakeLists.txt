@@ -142,7 +142,21 @@ if(LUNA_BACKEND_BLEND2D)
   target_link_libraries(luna_renderers PRIVATE luna_render_blend2d)
 endif()
 
+find_package(CURL 7.85 REQUIRED)
+add_library(luna_http STATIC net/http_client.cpp net/lua_http.cpp)
+target_link_libraries(luna_http PUBLIC luna_promises PRIVATE CURL::libcurl)
+if(ANDROID)
+  set(ca_file "${DEPS}/mozilla-ca/cacert.pem")
+  if(NOT EXISTS "${ca_file}")
+    message(FATAL_ERROR "Run python3 android/prepare.py to install the CA bundle")
+  endif()
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${ca_file}")
+  file(READ "${ca_file}" LUNA_CA_PEM)
+  configure_file(net/ca_bundle.h.in ca_bundle.h @ONLY)
+  target_include_directories(luna_http PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+endif()
+
 add_library(luna_runtime STATIC runtime/engine.cpp)
 target_link_libraries(luna_runtime
-  PUBLIC luna_audio luna_promises luna_content luna_platform luna_input luna_log
+  PUBLIC luna_audio luna_promises luna_content luna_platform luna_input luna_log luna_http
   PRIVATE luna_lua_input luna_renderers luna_tracy)

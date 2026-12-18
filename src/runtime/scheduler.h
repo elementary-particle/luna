@@ -31,6 +31,7 @@ public:
   void SignalEvent(const Event &event);
   bool HasWaiters(const Event &event) const;
 
+  lua_State *Owner() const { return owner_; }
   bool IsTask(lua_State *thread) const;
   bool HasTasks() const { return !live_tasks_.empty(); }
   bool HasReadyTasks() const;

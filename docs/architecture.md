@@ -23,6 +23,7 @@ includes start at `src/`, for example `#include "fs/vfs.h"`.
 | Task lifetime, events, timers or display deadlines | [Scheduler](../src/runtime/scheduler.cpp) and [display clock](../src/runtime/display_clock.cpp) | `luna_scheduler` |
 | Job execution and completion queue | [`WorkerPool`](../src/async/worker_pool.cpp) | `luna_async` |
 | Lua futures, results and wakeups | [`PromiseRegistry`](../src/runtime/promise.cpp) | `luna_promises` |
+| HTTP and HTTPS transfers, cancellation and Lua binding | [`HttpClient`](../src/net/http_client.cpp) and [Lua HTTP](../src/net/lua_http.cpp) | `luna_http` |
 | Track playback and audio decoding | [Mixer](../src/audio/mixer.cpp) | `luna_audio` |
 | Pixels, text, paths and filters | [Common types](../src/render/common), [Skia](../src/render/skia) and [Blend2D](../src/render/blend2d) | `luna_render_skia`, `luna_render_blend2d` |
 | Lua drawing API and option validation | [Shared bindings](../src/render/bindings) and each backend's `lua_canvas.cpp` | `luna_render_bindings` |
@@ -97,6 +98,21 @@ Publication precedes the signal. A stream's busy flag must be clear when
 the waiting task resumes. A future retains successful objects for all
 readers. Test settlement with the [promise fixture](../test/behavior/promise.cpp)
 and real I/O with the [filesystem scenario](../test/integration/engine/filesystem_futures.lua).
+
+## Trace an HTTP future
+
+`luna.http.request` captures options under a protected Lua call. The first
+request starts one thread running libcurl multi. Submissions and cancellation
+wake its poll with `curl_multi_wakeup`. Only that thread operates on easy
+handles. It bounds the decoded body in the write callback and posts completed
+requests to a queue that wakes SDL. The engine checks this queue again before
+sleeping, just like the worker queue.
+
+`lua_http::Drain` publishes responses through `PromiseRegistry::Settle` on
+the main thread. Cancellation sets a flag checked both by the network thread
+and at publication, covering a response already waiting in the queue.
+Shutdown wakes the poll, removes active handles and joins the thread before
+releasing pending promises and Lua.
 
 ## Trace a frame
 

@@ -1,0 +1,2 @@
+// Mozilla roots from curl.se/ca, pinned in android/dependencies.json (MPL-2.0).
+static constexpr char kCaBundle[] = R"LUNA_PEM(@LUNA_CA_PEM@)LUNA_PEM";

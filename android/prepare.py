@@ -33,7 +33,11 @@ def main():
     for dep in json.loads((ROOT / 'dependencies.json').read_text()):
         destination = deps / dep['name']
         marker = destination / '.luna-source-sha256'
-        if marker.exists() and marker.read_text() == dep['sha256']:
+        if 'file' in dep:
+            target = destination / dep['file']
+            if target.is_file() and hashlib.sha256(target.read_bytes()).hexdigest() == dep['sha256']:
+                continue
+        elif marker.exists() and marker.read_text() == dep['sha256']:
             apply_patches(dep['name'], destination)
             continue
         print('Preparing ' + dep['name'], flush=True)
@@ -43,6 +47,10 @@ def main():
             '--connect-timeout', '30', '--max-time', '300', dep['url']])
         if hashlib.sha256(data).hexdigest() != dep['sha256']:
             raise RuntimeError('Checksum mismatch for ' + dep['name'])
+        if 'file' in dep:
+            destination.mkdir(exist_ok=True)
+            target.write_bytes(data)
+            continue
         with tempfile.TemporaryDirectory(dir=deps) as temporary:
             with tarfile.open(fileobj=io.BytesIO(data), mode='r:gz') as archive:
                 archive.extractall(temporary, filter='data')

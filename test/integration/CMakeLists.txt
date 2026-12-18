@@ -49,3 +49,9 @@ foreach(case IN LISTS engine_cases)
       -P ${CMAKE_CURRENT_SOURCE_DIR}/run_engine.cmake)
 endforeach()
 add_dependencies(luna_integration_tests luna)
+
+find_package(Python3 COMPONENTS Interpreter REQUIRED)
+find_program(LUNA_OPENSSL_TOOL openssl REQUIRED)
+luna_add_test(luna_engine_http integration TIMEOUT 35
+  COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/http_server.py"
+    "$<TARGET_FILE:luna>" "${LUNA_OPENSSL_TOOL}")

@@ -13,6 +13,12 @@ The default desktop suites use repository fixtures and disposable storage.
 They can run without a display, GPU, game checkout or Android SDK. For
 on-device checks see [Android validation](../android/README.md#test-the-android-build).
 
+The Linux integration suite uses Python 3 and the OpenSSL command-line
+tool for [HTTP tests](../test/integration/http_server.py). They bind only
+to loopback, disable proxy use for the child process and generate a temporary
+TLS certificate. Run `ctest --test-dir build -R '^luna_engine_http$' -V`
+to check TLS, gzip, size limits, cancellation and shutdown in isolation.
+
 ## Choose a suite
 
 | CTest label | Build target | Use it for | Availability |

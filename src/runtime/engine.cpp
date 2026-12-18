@@ -13,6 +13,7 @@
 #include "input/lua_input.h"
 #include "log.h"
 #include "lua/util.h"
+#include "net/lua_http.h"
 #include "render/renderer_factory.h"
 
 namespace luna {
@@ -56,6 +57,8 @@ bool Engine::Init() {
   worker_pool_.on_completion = [this] { host_.Wake(); };
   // SDL cannot release its thread-local error buffers on std::thread exit.
   worker_pool_.Start(SDL_CleanupTLS);
+  http_.on_completion = [this] { host_.Wake(); };
+  http_.on_thread_exit = SDL_CleanupTLS;
   log::Debug("engine", "worker pool started");
 
   if (!renderer_->Init(host_.window())) {
@@ -78,6 +81,7 @@ bool Engine::Init() {
 
 Engine::~Engine() {
   scheduler_.Shutdown();
+  http_.Shutdown();
   worker_pool_.Shutdown();
   worker_pool_.on_completion = {};
   promises_.Shutdown();
@@ -139,6 +143,7 @@ void Engine::BindLua(lua_State *L) {
   lua_newtable(L);
   scheduler_.BindLua(L);
   promises_.BindLua(L);
+  lua_http::Bind(L, http_, promises_);
 
   lua::PushFunction(L, [this](lua_State *L) {
     if (lua_gettop(L) != 1 || !app_frame_active_ ||
@@ -284,6 +289,7 @@ bool Engine::Run(std::string_view entry_path) {
     scheduler_.AdvanceTime(elapsed);
     last = now;
     promises_.Drain(L_);
+    lua_http::Drain(L_, http_, promises_);
     scheduler_.SignalExpiredTimers();
     if (input_.HasEvents())
       scheduler_.SignalEvent(input_event_);
@@ -317,6 +323,7 @@ bool Engine::Run(std::string_view entry_path) {
 
 bool Engine::HasPendingWork() {
   return scheduler_.HasReadyTasks() || worker_pool_.HasCompletions() ||
+      http_.HasCompletions() ||
       (input_.HasEvents() && scheduler_.HasWaiters(input_event_));
 }
 

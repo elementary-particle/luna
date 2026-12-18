@@ -53,6 +53,7 @@ public:
   // Set before starting workers; cleared only after Shutdown.
   std::function<void()> on_completion;
   void Start(std::function<void()> on_worker_exit = {});
+  PromiseId ReserveId() { return next_promise_id_.fetch_add(1); }
   PromiseId EnqueueJob(std::unique_ptr<AsyncJob> &&job);
   std::vector<CompletedJob> DrainCompletions();
   void Shutdown();

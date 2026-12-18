@@ -11,6 +11,7 @@
 #include "audio/mixer.h"
 #include "content/game_storage.h"
 #include "input/input_system.h"
+#include "net/http_client.h"
 #include "platform/sdl_host.h"
 #include "render/renderer.h"
 #include "runtime/display_clock.h"
@@ -38,6 +39,7 @@ private:
   GameStorage storage_;
   lua_State *L_ = nullptr;
   WorkerPool worker_pool_;
+  HttpClient http_;
   Scheduler scheduler_;
   PromiseRegistry promises_{scheduler_, worker_pool_};
   Mixer mixer_{scheduler_};

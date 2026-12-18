@@ -26,6 +26,7 @@ running task unless they include their own entry point.
 | Draw to the window or schedule animation | [`acquire_frame`, `present` and `display_event`](presentation.md) |
 | Create a drawing surface, paint or path | [`make_canvas` and `window`](canvas.md) |
 | Read data, save progress and load resources | [`fs`, `json` and `assets`](fs-assets.md) |
+| Send HTTP or HTTPS requests | [`luna.http.request`](http.md) |
 | Mix sounds and wait for playback | [`audio`](audio.md) |
 
 ## Split work into modules
@@ -95,7 +96,7 @@ game running. Await important saves before the last task exits.
 
 ## Collect a future
 
-File and asset operations start when called. Start independent operations
+File, asset and HTTP operations start when called. Start independent operations
 before awaiting either one to let workers overlap the work.
 
 ```lua
@@ -114,10 +115,13 @@ print(info.size, #contents)
 | `f:poll()` | `false` | `true, true` on success or `true, false` on failure |
 | `f:result()` | Raises a Lua error | Returns the result values or `nil, err` |
 | `f:event()` | Event signaled at completion | The signal may already have passed |
+| `f:cancel()` | `true` on the first HTTP cancellation request, otherwise `false` | `false` |
 
 Prefer `await` for a single future. When waiting on a future alongside other
 events, check `f:poll()` before each wait. Reading a future again returns the
 same successful objects, including the same cursor for an open file.
+Only [HTTP requests](http.md#cancellation) support cancellation. Dropping a
+pending future leaves its operation running.
 
 ## Diagnose an unexpected exit
 

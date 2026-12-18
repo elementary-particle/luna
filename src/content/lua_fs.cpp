@@ -60,17 +60,8 @@ public:
   FileJob(Root root, Operation op) : root_(std::move(root)), op_(op) {}
   void Invoke(lua_State *L) override {
     path_ = CheckString(L, 2);
-    if (op_ == Operation::Write) {
-      if (auto *blob = lua::Test<Blob>(L, 3))
-        bytes_ = blob->data;
-      else {
-        auto text = CheckString(L, 3);
-        std::vector<std::byte> bytes(text.size());
-        if (!text.empty())
-          std::memcpy(bytes.data(), text.data(), text.size());
-        bytes_ = file::MappedFile::FromOwnedBuffer(std::move(bytes), {});
-      }
-    }
+    if (op_ == Operation::Write)
+      bytes_ = CheckBytes(L, 3);
   }
   void Run() override {
     switch (op_) {
@@ -97,7 +88,7 @@ public:
   int Finish(lua_State *L) override {
     switch (op_) {
     case Operation::Read:
-      lua::New<Blob>(L, std::move(bytes_));
+      PushBlob(L, std::move(bytes_));
       break;
     case Operation::Open: {
       auto state = std::make_shared<StreamState>();
@@ -208,6 +199,21 @@ private:
 };
 
 } // namespace
+
+file::MappedFile CheckBytes(lua_State *L, int index) {
+  if (auto *blob = lua::Test<Blob>(L, index))
+    return blob->data;
+  size_t size;
+  const char *data = luaL_checklstring(L, index, &size);
+  std::vector<std::byte> bytes(size);
+  if (size)
+    std::memcpy(bytes.data(), data, size);
+  return file::MappedFile::FromOwnedBuffer(std::move(bytes), {});
+}
+
+void PushBlob(lua_State *L, file::MappedFile bytes) {
+  lua::New<Blob>(L, std::move(bytes));
+}
 
 void PushFileError(lua_State *L, const file::FileStatus &status) {
   static constexpr const char *codes[] = {"ok", "not_found", "invalid_path",

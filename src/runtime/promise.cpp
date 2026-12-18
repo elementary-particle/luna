@@ -21,7 +21,7 @@ struct PromiseRegistry::PromiseState {
   lua_State *owner = nullptr;
   Settlement settlement = Settlement::PENDING;
   Scheduler::Event event;
-  file::FileStatus error;
+  std::function<void()> cancel;
   std::vector<int> result_refs;
 
   ~PromiseState();
@@ -44,6 +44,8 @@ PromiseRegistry::PromiseState::~PromiseState() {
 
 void PromiseRegistry::BindLua(lua_State *L) {
   if (lua::NewType<LPromise>(L)) {
+    lua_pushcfunction(L, &PromiseRegistry::L_PromiseCancel);
+    lua_setfield(L, -2, "cancel");
     lua_pushcfunction(L, &PromiseRegistry::L_PromisePoll);
     lua_setfield(L, -2, "poll");
     lua_pushcfunction(L, &PromiseRegistry::L_PromiseResult);
@@ -90,62 +92,78 @@ int PromiseRegistry::Submit(lua_State *L, std::unique_ptr<AsyncJob> job) {
     return lua_error(L);
   }
 
-  const PromiseId promise_id = workers_.EnqueueJob(std::move(job));
-  auto promise = std::make_shared<PromiseState>();
-  promise->event = Scheduler::CreateEvent();
-  pending_[promise_id] = promise;
-  lua::New<LPromise>(L, promise);
+  PushPending(L, workers_.EnqueueJob(std::move(job)), {});
   return 1;
 }
 
+void PromiseRegistry::PushPending(
+    lua_State *L, PromiseId id, std::function<void()> cancel) {
+  auto promise = std::make_shared<PromiseState>();
+  promise->event = Scheduler::CreateEvent();
+  promise->cancel = std::move(cancel);
+  pending_[id] = promise;
+  lua::New<LPromise>(L, promise);
+}
+
+PromiseId PromiseRegistry::Create(lua_State *L, std::function<void()> cancel) {
+  if (closed_) {
+    cancel = {};
+    luaL_error(L, "async job: engine is shutting down");
+  }
+  const PromiseId id = workers_.ReserveId();
+  PushPending(L, id, std::move(cancel));
+  return id;
+}
+
+void PromiseRegistry::Settle(
+    lua_State *owner, PromiseId id, int count, bool success) {
+  auto entry = pending_.extract(id);
+  if (entry.empty()) {
+    lua_pop(owner, count);
+    return;
+  }
+  auto &promise = entry.mapped();
+  // An immediate rejection may be published on a short-lived coroutine.
+  promise->owner = scheduler_.Owner();
+  promise->cancel = {};
+  const int first = lua_gettop(owner) - count + 1;
+  for (int i = 0; i < count; ++i) {
+    lua_pushvalue(owner, first + i);
+    promise->result_refs.push_back(luaL_ref(owner, LUA_REGISTRYINDEX));
+  }
+  lua_pop(owner, count);
+  promise->settlement = success ? PromiseState::Settlement::FULFILLED
+                                : PromiseState::Settlement::REJECTED;
+  scheduler_.SignalEvent(promise->event);
+}
+
 void PromiseRegistry::Drain(lua_State *owner) {
-  for (auto &[promise_id, job] : workers_.DrainCompletions()) {
-    auto it = pending_.find(promise_id);
-    if (it == pending_.end()) {
-      continue;
-    }
-
-    std::shared_ptr<PromiseState> promise = std::move(it->second);
-    pending_.erase(it);
-    promise->owner = owner;
-
-    // Publish once on the main Lua state, before signaling waiters. Resource
-    // finalization and releasing stream busy flags are part of settlement.
+  for (auto &[id, job] : workers_.DrainCompletions()) {
     const int top = lua_gettop(owner);
+    int count = 0;
     if (!job->Rejected()) {
       try {
-        const int produced = job->Finish(owner);
-        if (!job->Rejected()) {
-          const int first = lua_gettop(owner) - produced + 1;
-          for (int i = 0; i < produced; ++i) {
-            lua_pushvalue(owner, first + i);
-            promise->result_refs.push_back(luaL_ref(owner, LUA_REGISTRYINDEX));
-          }
-        }
+        count = job->Finish(owner);
       } catch (const std::exception &ex) {
         job->Fail(ex.what());
       }
     }
-    lua_settop(owner, top);
-
-    if (job->Rejected()) {
-      promise->settlement = PromiseState::Settlement::REJECTED;
-      promise->error = job->GetError();
-      // A missing optional save/settings file is ordinary first-run control
-      // flow. The typed error is still delivered unchanged to every consumer.
-      if (promise->error.code() == file::FileStatusCode::kNotFound) {
-        log::Debug("engine", "async job {} rejected: {}", promise_id,
-            promise->error.message());
-      } else {
-        log::Warn("engine", "async job {} rejected: {}", promise_id,
-            promise->error.message());
-      }
-    } else {
-      promise->settlement = PromiseState::Settlement::FULFILLED;
+    const bool success = !job->Rejected();
+    if (!success) {
+      lua_settop(owner, top);
+      const auto &error = job->GetError();
+      if (error.code() == file::FileStatusCode::kNotFound)
+        log::Debug("engine", "async job {} rejected: {}", id, error.message());
+      else
+        log::Warn("engine", "async job {} rejected: {}", id, error.message());
+      lua_pushnil(owner);
+      lua_fs::PushFileError(owner, error);
+      count = 2;
     }
-
+    // Release stream busy flags and resources before signaling waiters.
     job.reset();
-    scheduler_.SignalEvent(promise->event);
+    Settle(owner, id, count, success);
+    lua_settop(owner, top);
   }
 }
 
@@ -154,7 +172,18 @@ void PromiseRegistry::Shutdown() {
   // Unclaimed jobs may own mixer/renderer resources. Release them while those
   // subsystems (and Lua registry references) are still alive.
   workers_.DrainCompletions().clear();
+  for (auto &[id, promise] : pending_)
+    promise->cancel = {};
   pending_.clear();
+}
+
+int PromiseRegistry::L_PromiseCancel(lua_State *L) {
+  auto &promise = lua::Check<LPromise>(L, 1)->state;
+  auto cancel = std::exchange(promise->cancel, {});
+  if (cancel)
+    cancel();
+  lua_pushboolean(L, bool(cancel));
+  return 1;
 }
 
 int PromiseRegistry::L_PromisePoll(lua_State *L) {
@@ -177,11 +206,6 @@ int PromiseRegistry::L_PromiseResult(lua_State *L) {
   if (promise->settlement == PromiseState::Settlement::PENDING)
     return luaL_error(L, "future.result: future is not settled");
 
-  if (promise->settlement == PromiseState::Settlement::REJECTED) {
-    lua_pushnil(L);
-    lua_fs::PushFileError(L, promise->error);
-    return 2;
-  }
   for (int ref : promise->result_refs)
     lua_rawgeti(L, LUA_REGISTRYINDEX, ref);
   return static_cast<int>(promise->result_refs.size());

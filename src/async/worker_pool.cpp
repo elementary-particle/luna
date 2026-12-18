@@ -23,7 +23,7 @@ void WorkerPool::Start(std::function<void()> on_worker_exit) {
 }
 
 PromiseId WorkerPool::EnqueueJob(std::unique_ptr<AsyncJob> &&job) {
-  const PromiseId id = next_promise_id_.fetch_add(1);
+  const PromiseId id = ReserveId();
 
   {
     std::lock_guard<std::mutex> lock(jobs_mu_);

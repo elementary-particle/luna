@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build pinned Skia/Vulkan dependencies for both Android ABIs using vcpkg.
+"""Build pinned Skia, Vulkan and HTTP dependencies for both Android ABIs.
 
 Set VCPKG_ROOT and ANDROID_NDK_HOME; curl/git honor the caller's proxy settings.
 The result lives under ignored android/deps and can be reused across APK builds.
@@ -36,7 +36,7 @@ def main():
             f'--overlay-triplets={ROOT / "skia-deps/triplets"}',
             f'--triplet={triplets[abi]}',
         ], check=True)
-    print('Android Skia dependencies ready.')
+    print('Android vcpkg dependencies ready.')
 
 
 if __name__ == '__main__':

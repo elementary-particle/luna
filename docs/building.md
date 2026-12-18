@@ -12,6 +12,11 @@ Set `VCPKG_ROOT` to the directory of a bootstrapped vcpkg checkout. It should
 contain `scripts/buildsystems/vcpkg.cmake`. CMake installs dependencies from
 [the manifest](../vcpkg.json) during configuration.
 
+The runtime uses libcurl 7.85 or newer with TLS, zlib and asynchronous
+DNS. The pinned vcpkg configuration selects Schannel on Windows and
+OpenSSL on Linux. Install distribution CA certificates on Linux. The
+Linux integration tests also require Python 3 and the OpenSSL CLI.
+
 ```sh
 git submodule update --init --recursive
 ```
